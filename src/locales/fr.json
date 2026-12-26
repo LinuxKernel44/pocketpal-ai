@@ -240,6 +240,23 @@
       "multilingual": "Multilingue",
       "rewriting": "Réécriture",
       "creativity": "Écriture créative"
+    },
+    "folders": {
+      "title": "Dossiers de modèles",
+      "menuLabel": "Dossiers de modèles",
+      "intro": "PocketPal charge les fichiers .gguf de ces dossiers là où ils sont, sans les copier. Les sous-dossiers sont inclus. Les nouveaux téléchargements sont enregistrés dans le dossier choisi pour cela.",
+      "empty": "Aucun dossier. Les téléchargements sont enregistrés dans l'application.",
+      "add": "Ajouter un dossier",
+      "rescan": "Analyser à nouveau",
+      "useForDownloads": "Télécharger ici",
+      "downloadsHere": "Les téléchargements vont ici",
+      "unreachable": "Inaccessible. Vérifiez que le stockage est inséré, ou ajoutez le dossier à nouveau.",
+      "remove": "Retirer",
+      "removeFolderTitle": "Retirer ce dossier ?",
+      "removeFolderMessage": "PocketPal perd l'accès au dossier et ses modèles quittent la liste. Aucun fichier n'est supprimé.",
+      "restoreRemoved": "Restaurer les modèles retirés ({{count}})",
+      "removeKeepsFile": "Retirer ce modèle de la liste ? Son fichier reste dans votre dossier.",
+      "addFailed": "Impossible d'ajouter le dossier"
     }
   },
   "completionParams": {
