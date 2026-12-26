@@ -6,6 +6,8 @@ import dayjs from 'dayjs';
 import {MD3Theme} from 'react-native-paper';
 import DeviceInfo from 'react-native-device-info';
 import * as RNFS from '@dr.pogodin/react-native-fs';
+import {isSafPath} from './safPath';
+import {folderFreeSpace, statModelFile} from '../services/modelFolders';
 
 import {l10n} from '../locales';
 import {modelStore} from '../store';
@@ -334,7 +336,10 @@ export const getModelDescription = (
   return `${l10nData.models.modelDescription.size}${sizeString}${l10nData.models.modelDescription.separator}${l10nData.models.modelDescription.parameters}${paramsString}`;
 };
 
-export async function hasEnoughSpace(model: Model): Promise<boolean> {
+export async function hasEnoughSpace(
+  model: Model,
+  folderDestination?: string,
+): Promise<boolean> {
   try {
     let requiredSpaceBytes = model.size;
 
@@ -354,7 +359,10 @@ export async function hasEnoughSpace(model: Model): Promise<boolean> {
       return false;
     }
 
-    const freeDiskBytes = await DeviceInfo.getFreeDiskStorage('important');
+    // A granted folder may sit on another volume, such as an SD card
+    const freeDiskBytes = folderDestination
+      ? ((await folderFreeSpace(folderDestination)) ?? Infinity)
+      : await DeviceInfo.getFreeDiskStorage('important');
     // console.log('Free disk space:', freeDiskBytes);
 
     return requiredSpaceBytes <= freeDiskBytes;
@@ -581,7 +589,12 @@ export const checkModelFileIntegrity = async (
     }
 
     const filePath = await modelStore.getModelFullPath(model);
-    const fileStats = await RNFS.stat(filePath);
+    const fileStats = isSafPath(filePath)
+      ? await statModelFile(filePath)
+      : await RNFS.stat(filePath);
+    if (!fileStats) {
+      throw new Error('Model file not found in its folder');
+    }
 
     // If we have expected file size from HF, compare it
     if (model.hfModelFile?.lfs?.size) {

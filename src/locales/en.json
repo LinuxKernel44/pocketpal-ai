@@ -552,6 +552,23 @@
       "vision": "Vision",
       "mtp": "Speculative (MTP)",
       "mtpDraft": "Speculative draft"
+    },
+    "folders": {
+      "title": "Model folders",
+      "menuLabel": "Model folders",
+      "intro": "PocketPal loads the .gguf files of these folders where they are, without copying them. Subfolders are included. New downloads are saved into the folder marked for downloads.",
+      "empty": "No folder yet. Downloads are saved inside the app.",
+      "add": "Add a folder",
+      "rescan": "Scan again",
+      "useForDownloads": "Save downloads here",
+      "downloadsHere": "Downloads are saved here",
+      "unreachable": "Not reachable. Check that the storage is inserted, or add the folder again.",
+      "remove": "Remove",
+      "removeFolderTitle": "Remove this folder?",
+      "removeFolderMessage": "PocketPal loses access to the folder and its models leave the list. No file is deleted.",
+      "restoreRemoved": "Restore removed models ({{count}})",
+      "removeKeepsFile": "Remove this model from the list? Its file stays in your folder.",
+      "addFailed": "Could not add the folder"
     }
   },
   "completionParams": {
@@ -1132,7 +1149,12 @@
         "total": "Total: ",
         "usage": "Usage: "
       },
-      "byteSizes": ["Bytes", "KB", "MB", "GB"]
+      "byteSizes": [
+        "Bytes",
+        "KB",
+        "MB",
+        "GB"
+      ]
     },
     "chatView": {
       "menuItems": {

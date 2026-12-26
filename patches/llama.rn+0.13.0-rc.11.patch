@@ -1295,3 +1295,152 @@ index e0b4164..ab1469d 100644
  
      backend_ctx->kernel_compile_opts = ggml_opencl_make_compile_opts(backend_ctx.get());
      CL_CHECK(clGetDeviceInfo(device, CL_DEVICE_MAX_COMPUTE_UNITS,
+diff --git a/node_modules/llama.rn/vendor/llama.cpp/ggml/src/ggml.c b/node_modules/llama.rn/vendor/llama.cpp/ggml/src/ggml.c
+--- a/node_modules/llama.rn/vendor/llama.cpp/ggml/src/ggml.c
++++ b/node_modules/llama.rn/vendor/llama.cpp/ggml/src/ggml.c
+@@ -611,6 +611,44 @@
+ }
+ #endif
+ 
++#if defined(__ANDROID__)
++#include <stdlib.h>
++#include <unistd.h>
++
++// Storage Access Framework files are only reachable through a descriptor the
++// provider opened: Android 11+ refuses to reopen /proc/self/fd/N by path, so the
++// descriptor is duplicated instead. `fname` may also be a symlink to such a path,
++// which keeps the real file name for split models.
++static FILE * ggml_fopen_fd(const char * fname, const char * mode) {
++    static const char prefix[] = "/proc/self/fd/";
++    char target[64];
++    const char * path = fname;
++    if (strncmp(path, prefix, sizeof(prefix) - 1) != 0) {
++        const ssize_t len = readlink(fname, target, sizeof(target) - 1);
++        if (len <= 0) {
++            return NULL;
++        }
++        target[len] = '\0';
++        path = target;
++    }
++    if (mode[0] != 'r' || strncmp(path, prefix, sizeof(prefix) - 1) != 0) {
++        return NULL;
++    }
++    const int fd = dup(atoi(path + sizeof(prefix) - 1));
++    if (fd < 0) {
++        return NULL;
++    }
++    FILE * file = fdopen(fd, mode);
++    if (!file) {
++        close(fd);
++        return NULL;
++    }
++    // duplicates share their offset with every earlier one
++    fseek(file, 0, SEEK_SET);
++    return file;
++}
++#endif
++
+ FILE * ggml_fopen(const char * fname, const char * mode) {
+ #ifdef _WIN32
+     FILE * file = NULL;
+@@ -630,6 +668,9 @@
+     }
+ 
+     return file;
++#elif defined(__ANDROID__)
++    FILE * file = fopen(fname, mode);
++    return file ? file : ggml_fopen_fd(fname, mode);
+ #else
+     return fopen(fname, mode);
+ #endif
+diff --git a/node_modules/llama.rn/vendor/llama.cpp/tools/mtmd/mtmd-model.cpp b/node_modules/llama.rn/vendor/llama.cpp/tools/mtmd/mtmd-model.cpp
+--- a/node_modules/llama.rn/vendor/llama.cpp/tools/mtmd/mtmd-model.cpp
++++ b/node_modules/llama.rn/vendor/llama.cpp/tools/mtmd/mtmd-model.cpp
+@@ -20,6 +20,10 @@
+ #include <unordered_set>
+ #include <vector>
+ #include <cinttypes>
++#include <cstdio>
++#include <istream>
++#include <memory>
++#include <streambuf>
+ #include <limits>
+ #include <array>
+ #include <functional>
+@@ -29,6 +33,63 @@
+ // mtmd_model_loader
+ //
+ 
++#if defined(__ANDROID__)
++namespace {
++
++struct ggml_file_streambuf : std::streambuf {
++    std::unique_ptr<FILE, int (*)(FILE *)> file;
++
++    explicit ggml_file_streambuf(const char * fname) : file(ggml_fopen(fname, "rb"), [](FILE * f) { return f ? fclose(f) : 0; }) {}
++
++    int_type underflow() override {
++        const int c = fgetc(file.get());
++        if (c == EOF) {
++            return traits_type::eof();
++        }
++        ungetc(c, file.get());
++        return c;
++    }
++
++    int_type uflow() override {
++        const int c = fgetc(file.get());
++        return c == EOF ? traits_type::eof() : c;
++    }
++
++    std::streamsize xsgetn(char * data, std::streamsize count) override {
++        return static_cast<std::streamsize>(fread(data, 1, static_cast<size_t>(count), file.get()));
++    }
++
++    pos_type seekoff(off_type offset, std::ios_base::seekdir dir, std::ios_base::openmode) override {
++        const int whence = dir == std::ios_base::beg ? SEEK_SET : dir == std::ios_base::cur ? SEEK_CUR : SEEK_END;
++        if (fseeko(file.get(), static_cast<off_t>(offset), whence) != 0) {
++            return pos_type(off_type(-1));
++        }
++        return pos_type(off_type(ftello(file.get())));
++    }
++
++    pos_type seekpos(pos_type position, std::ios_base::openmode mode) override {
++        return seekoff(off_type(position), std::ios_base::beg, mode);
++    }
++};
++
++struct ggml_file_istream : std::istream {
++    ggml_file_streambuf buffer;
++
++    explicit ggml_file_istream(const char * fname) : std::istream(nullptr), buffer(fname) {
++        rdbuf(&buffer);
++        if (!buffer.file) {
++            setstate(std::ios_base::failbit);
++        }
++    }
++
++    void close() {
++        buffer.file.reset();
++    }
++};
++
++} // namespace
++#endif
++
+ struct mtmd_model_loader {
+     ggml_context_ptr ctx_meta;
+     gguf_context_ptr ctx_gguf;
+@@ -1319,7 +1380,12 @@
+         std::map<std::string, size_t> tensor_offset;
+         std::vector<ggml_tensor *> tensors_to_load;
+ 
++#if defined(__ANDROID__)
++        // std::ifstream cannot open a Storage Access Framework descriptor, ggml_fopen can
++        ggml_file_istream fin(fname.c_str());
++#else
+         auto fin = open_ifstream_binary(fname);
++#endif
+         if (!fin) {
+             throw std::runtime_error(mtmd_format("%s: failed to open %s\n", __func__, fname.c_str()));
+         }

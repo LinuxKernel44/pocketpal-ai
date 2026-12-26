@@ -16,6 +16,7 @@ import com.pocketpal.KeepAwakePackage
 import com.pocketpal.HardwareInfoPackage
 import com.pocketpal.NavigationBarPackage
 import com.pocketpal.download.DownloadPackage
+import com.pocketpal.modelfolders.ModelFoldersPackage
 import com.pocketpal.speech.SpeechPlaybackPackage
 
 class MainApplication : Application(), ReactApplication {
@@ -29,6 +30,7 @@ class MainApplication : Application(), ReactApplication {
               add(KeepAwakePackage())
               add(HardwareInfoPackage())
               add(DownloadPackage())
+              add(ModelFoldersPackage())
               add(NavigationBarPackage())
               add(SpeechPlaybackPackage())
             }

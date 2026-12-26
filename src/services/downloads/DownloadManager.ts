@@ -18,6 +18,7 @@ import {
 } from '../../utils';
 import {ensureNotificationPermission} from '../../utils/androidPermission';
 import {excludeModelsFromBackup} from '../../utils/backupExclusion';
+import {isSafPath} from '../../utils/safPath';
 import {NetworkError, SystemStopError} from '../../utils/errors';
 import {uiStore} from '../../store';
 import NativeDownloadModule from '../../specs/NativeDownloadModule';
@@ -342,7 +343,11 @@ export class DownloadManager {
       throw new Error('Model has no download URL');
     }
 
-    const isEnoughSpace = await hasEnoughSpace(model);
+    const inFolder = isSafPath(destinationPath);
+    const isEnoughSpace = await hasEnoughSpace(
+      model,
+      inFolder ? destinationPath : undefined,
+    );
     if (!isEnoughSpace) {
       console.error(`${TAG}: Not enough storage space for model:`, {
         modelId: model.id,
@@ -356,8 +361,11 @@ export class DownloadManager {
       destinationPath.lastIndexOf('/'),
     );
     try {
-      console.log(`${TAG}: Creating directory:`, dirPath);
-      await RNFS.mkdir(dirPath);
+      // Inside a granted folder the native engine creates the directories
+      if (!inFolder) {
+        console.log(`${TAG}: Creating directory:`, dirPath);
+        await RNFS.mkdir(dirPath);
+      }
     } catch (err) {
       console.error(`${TAG}: Failed to create directory:`, err);
       throw err;
@@ -655,7 +663,7 @@ export class DownloadManager {
 
         // Clean up the partial download file
         const destinationPath = job.destination;
-        if (destinationPath) {
+        if (destinationPath && !isSafPath(destinationPath)) {
           console.log(
             `${TAG}: Cleaning up partial download file:`,
             destinationPath,

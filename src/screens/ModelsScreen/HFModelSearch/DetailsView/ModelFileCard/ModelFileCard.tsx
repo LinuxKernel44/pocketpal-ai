@@ -24,6 +24,7 @@ import {
   isVisionRepo,
 } from '../../../../../utils';
 import {t} from '../../../../../locales';
+import {isSafPath} from '../../../../../utils/safPath';
 import {isLegacyQuantization} from '../../../../../utils/modelSettings';
 import {
   HuggingFaceModel,
@@ -220,13 +221,18 @@ export const ModelFileCard: FC<ModelFileCardProps> = observer(
         m => m.hfModelFile?.oid === modelFile.oid,
       );
       if (model?.isDownloaded) {
+        const inFolder = isSafPath(model.safPath);
         Alert.alert(
-          l10n.models.modelFile.alerts.deleteTitle,
-          l10n.models.modelFile.alerts.deleteMessage,
+          inFolder
+            ? l10n.models.modelCard.alerts.removeTitle
+            : l10n.models.modelFile.alerts.deleteTitle,
+          inFolder
+            ? l10n.models.folders.removeKeepsFile
+            : l10n.models.modelFile.alerts.deleteMessage,
           [
             {text: l10n.common.cancel, style: 'cancel'},
             {
-              text: l10n.common.delete,
+              text: inFolder ? l10n.models.folders.remove : l10n.common.delete,
               onPress: async () => {
                 await modelStore.deleteModel(model);
               },

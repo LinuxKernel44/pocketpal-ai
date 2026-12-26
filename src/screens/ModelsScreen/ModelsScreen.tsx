@@ -12,6 +12,7 @@ import {Portal, Snackbar} from 'react-native-paper';
 import {useTheme} from '../../hooks';
 
 import {FABGroup} from './FABGroup';
+import {ModelFoldersSheet} from './ModelFoldersSheet';
 import {ModelCard} from './ModelCard';
 import {createStyles} from './styles';
 import {HFModelSearch} from './HFModelSearch';
@@ -31,6 +32,7 @@ import {L10nContext} from '../../utils';
 import {Model, ModelOrigin} from '../../utils/types';
 import {isSafePathSegment} from '../../utils/pathGuard';
 import {excludeModelsFromBackup} from '../../utils/backupExclusion';
+import {modelFoldersSupported} from '../../services/modelFolders';
 import {ErrorState} from '../../utils/errors';
 
 export const ModelsScreen: React.FC = observer(() => {
@@ -39,6 +41,7 @@ export const ModelsScreen: React.FC = observer(() => {
   const [hfSearchVisible, setHFSearchVisible] = useState(false);
   const [isCopyingModel, setIsCopyingModel] = useState(false);
   const [selectedModel, setSelectedModel] = useState<Model | undefined>();
+  const [foldersVisible, setFoldersVisible] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
 
   // Centralized error state tracking - derive directly from MobX stores
@@ -108,6 +111,7 @@ export const ModelsScreen: React.FC = observer(() => {
   const onRefresh = async () => {
     setRefreshing(true);
     await modelStore.refreshDownloadStatuses();
+    await modelStore.syncModelFolders();
     setRefreshing(false);
   };
 
@@ -451,6 +455,13 @@ export const ModelsScreen: React.FC = observer(() => {
         onAddRemoteModel={handleAddRemoteModel}
         onManageServers={handleManageServers}
         hasServers={serverStore.servers.length > 0}
+        onManageFolders={
+          modelFoldersSupported() ? () => setFoldersVisible(true) : undefined
+        }
+      />
+      <ModelFoldersSheet
+        isVisible={foldersVisible}
+        onDismiss={() => setFoldersVisible(false)}
       />
       <ModelSettingsSheet
         isVisible={settingsVisible}

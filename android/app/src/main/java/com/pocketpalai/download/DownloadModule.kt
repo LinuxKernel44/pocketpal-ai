@@ -19,6 +19,7 @@ class DownloadModule(reactContext: ReactApplicationContext) :
         downloadDao,
         DownloadRuns.process,
         DownloadScheduler(reactContext, DownloadRuns.process),
+        targets = downloadTargets(reactContext.applicationContext),
     )
     private val collectors = mutableMapOf<String, Job>()
 

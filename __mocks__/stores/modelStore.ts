@@ -40,6 +40,9 @@ class MockModelStore {
   deviceTier: Tier | null = null;
   max_threads = 4;
   MIN_CONTEXT_SIZE = 200;
+  removedFolderModelCount = 0;
+  syncModelFolders = jest.fn().mockResolvedValue(undefined);
+  restoreRemovedFolderModels = jest.fn().mockResolvedValue(undefined);
   useAutoRelease = true;
   activeModelId: string | undefined;
   inferencing = false;

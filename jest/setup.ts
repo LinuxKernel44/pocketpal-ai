@@ -52,6 +52,7 @@ jest.mock('@react-navigation/elements', () => ({
 import {mockUiStore} from '../__mocks__/stores/uiStore';
 import {mockHFStore} from '../__mocks__/stores/hfStore';
 import {mockModelStore} from '../__mocks__/stores/modelStore';
+import {mockModelFolderStore} from '../__mocks__/stores/modelFolderStore';
 import {
   mockChatSessionStore,
   mockDefaultCompletionSettings,
@@ -131,6 +132,7 @@ jest.mock('../src/store', () => {
   } = require('../__mocks__/stores/localApiServerStore');
   return {
     modelStore: mockModelStore,
+    modelFolderStore: mockModelFolderStore,
     UIStore,
     uiStore: mockUiStore,
     chatSessionStore: mockChatSessionStore,

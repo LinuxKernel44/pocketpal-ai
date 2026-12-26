@@ -606,6 +606,10 @@ export interface Model {
   downloadSpeed?: string;
   filename: string;
   fullPath?: string; // Full path for local models
+  /** Where a downloaded model lives when it sits in a granted folder. */
+  safPath?: string;
+  /** Removed from the list by the user while its file stays in the folder. */
+  safDetached?: boolean;
   /**
    * @deprecated Use 'origin' instead.
    */

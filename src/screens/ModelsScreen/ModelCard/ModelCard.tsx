@@ -33,6 +33,7 @@ import {createStyles} from './styles';
 
 import {uiStore, modelStore, serverStore} from '../../../store';
 import {t} from '../../../locales';
+import {isSafPath} from '../../../utils/safPath';
 
 import {
   Model,
@@ -221,13 +222,20 @@ export const ModelCard: React.FC<ModelCardProps> = observer(
           );
         } else {
           // Standard model deletion
+          const inFolder = isSafPath(model.fullPath ?? model.safPath);
           Alert.alert(
-            l10n.models.modelCard.alerts.deleteTitle,
-            l10n.models.modelCard.alerts.deleteMessage,
+            inFolder
+              ? l10n.models.modelCard.alerts.removeTitle
+              : l10n.models.modelCard.alerts.deleteTitle,
+            inFolder
+              ? l10n.models.folders.removeKeepsFile
+              : l10n.models.modelCard.alerts.deleteMessage,
             [
               {text: l10n.common.cancel, style: 'cancel'},
               {
-                text: l10n.common.delete,
+                text: inFolder
+                  ? l10n.models.folders.remove
+                  : l10n.common.delete,
                 onPress: async () => {
                   await modelStore.deleteModel(model);
                 },

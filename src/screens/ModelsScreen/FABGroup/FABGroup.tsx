@@ -14,6 +14,8 @@ interface FABGroupProps {
   onAddRemoteModel: () => void;
   onManageServers?: () => void;
   hasServers?: boolean;
+  /** Set where the system lets the user grant folders (Android). */
+  onManageFolders?: () => void;
 }
 
 const iconStyle = {width: 24, height: 24};
@@ -39,6 +41,7 @@ export const FABGroup: React.FC<FABGroupProps> = ({
   onAddRemoteModel,
   onManageServers,
   hasServers,
+  onManageFolders,
 }) => {
   const [open, setOpen] = useState(false);
   const l10n = useContext(L10nContext);
@@ -80,6 +83,18 @@ export const FABGroup: React.FC<FABGroupProps> = ({
         },
       },
     ];
+    if (onManageFolders) {
+      items.push({
+        testID: 'model-folders-fab',
+        icon: 'folder-cog',
+        label: l10n.models.folders.menuLabel,
+        accessibilityLabel: l10n.models.folders.menuLabel,
+        style: styles.actionButton,
+        onPress: () => {
+          onManageFolders();
+        },
+      });
+    }
     if (hasServers && onManageServers) {
       items.push({
         testID: 'manage-servers-fab',
@@ -100,6 +115,7 @@ export const FABGroup: React.FC<FABGroupProps> = ({
     onAddRemoteModel,
     onManageServers,
     hasServers,
+    onManageFolders,
     styles.actionButton,
   ]);
 

@@ -47,6 +47,19 @@ import {
 } from '../utils';
 import {getRecommendedProjectionModel} from '../utils/multimodalHelpers';
 import {isModelFilePath} from '../utils/pathGuard';
+import {
+  isSafeRelativePath,
+  isSafPath,
+  joinSafPath,
+  splitSafPath,
+} from '../utils/safPath';
+import * as modelFolders from '../services/modelFolders';
+import {
+  FolderModel,
+  pairProjections,
+  toFolderModels,
+} from '../services/modelFolders/scan';
+import {modelFolderStore} from './ModelFolderStore';
 import {excludeModelsFromBackup} from '../utils/backupExclusion';
 import {isDraftOnlyModel, isDraftVerdictPending} from '../utils/mtp';
 import {getOriginalModelName} from '../utils/formatters';
@@ -351,8 +364,12 @@ class ModelStore {
   constructor() {
     makeAutoObservable<
       ModelStore,
-      'postCompletionProbeFor' | 'generationSlot' | 'isReleasingContext'
+      | 'postCompletionProbeFor'
+      | 'generationSlot'
+      | 'isReleasingContext'
+      | 'folderScan'
     >(this, {
+      folderScan: false,
       postCompletionProbeFor: false,
       generationSlot: false,
       isReleasingContext: false,
@@ -959,6 +976,8 @@ class ModelStore {
   };
 
   initializeStore = async () => {
+    // Model paths depend on which folders are granted
+    await modelFolderStore.ready;
     const storedVersion = this.version || 0;
     console.log('models: ', this.models);
 
@@ -1004,6 +1023,9 @@ class ModelStore {
       await this.initializeDownloadStatus();
       this.removeInvalidLocalModels();
     }
+
+    // Not awaited: reading the headers of a large folder must not delay startup
+    void this.syncModelFolders();
 
     // Upgrade past the bundled floor to the online rules override in the
     // background; reconcile (id-keyed, dedup) folds in any newer set.
@@ -1379,6 +1401,8 @@ class ModelStore {
     ) {
       // Coming to foreground - check if we need to reload auto-released model
       await this.checkAndReloadAutoReleasedModel();
+      // Files may have been added to a granted folder meanwhile
+      void this.syncModelFolders();
       this.probeSessionCapsIfUnanswered();
     } else if (prevAppState === 'active' && nextAppState === 'inactive') {
       // active → inactive: NO action (per requirements)
@@ -1491,6 +1515,9 @@ class ModelStore {
       if (!model.fullPath) {
         throw new Error('Full path is undefined for local model');
       }
+      if (isSafPath(model.fullPath)) {
+        return model.fullPath;
+      }
       return this.resolveLocalModelPath(model);
     }
 
@@ -1498,6 +1525,30 @@ class ModelStore {
       throw new Error('Model filename is undefined');
     }
 
+    if (model.safPath && modelFolderStore.holds(model.safPath)) {
+      return model.safPath;
+    }
+
+    const appPath = await this.getAppStorageModelPath(model);
+    const folder = modelFolderStore.downloadFolderUri;
+    if (!folder) {
+      return appPath;
+    }
+    // A model already downloaded into the app stays where it is
+    if (await RNFS.exists(appPath).catch(() => false)) {
+      return appPath;
+    }
+    const relativePath = [
+      model.author || 'unknown',
+      model.repo || inferRepoFromModelId(model.id) || 'unknown',
+      model.filename!,
+    ].join('/');
+    return isSafeRelativePath(relativePath)
+      ? joinSafPath(folder, relativePath)
+      : appPath;
+  };
+
+  private getAppStorageModelPath = async (model: Model): Promise<string> => {
     // For preset models, check both old and new paths
     if (model.origin === ModelOrigin.PRESET) {
       const author = model.author || 'unknown';
@@ -1662,10 +1713,19 @@ class ModelStore {
 
   async checkFileExists(model: Model) {
     const filePath = await this.getModelFullPath(model);
-    const exists = await RNFS.exists(filePath);
+    const inFolder = isSafPath(filePath);
+    const exists = inFolder
+      ? !model.safDetached && (await modelFolders.fileExistsInFolder(filePath))
+      : await RNFS.exists(filePath);
 
     // Don't mark as downloaded if currently downloading
     if (exists && !downloadManager.isDownloading(model.id)) {
+      // Remember the folder, so picking another download folder keeps the model
+      if (inFolder && !model.isLocal && model.safPath !== filePath) {
+        runInAction(() => {
+          model.safPath = filePath;
+        });
+      }
       if (!model.isDownloaded) {
         console.log(
           'checkFileExists: marking as downloaded - this should not happen:',
@@ -1721,7 +1781,9 @@ class ModelStore {
         // it's invalid. Callers must let refreshDownloadStatuses settle first —
         // it re-anchors stale container paths (resolveLocalModelPath) so a
         // recoverable model is not treated as missing here.
-        if (model.isDownloaded) {
+        // Folder models are reconciled by the folder scan, which can tell a
+        // deleted file from a folder that is only unreachable for now.
+        if (model.isDownloaded || isSafPath(model.fullPath)) {
           return true;
         }
         // Dropping a local model is unrecoverable (there is no download URL to
@@ -1831,9 +1893,34 @@ class ModelStore {
     }
 
     try {
+      // Downloading again brings back a model removed from the list
+      if (model.safDetached) {
+        runInAction(() => {
+          model.safDetached = false;
+        });
+      }
       const destinationPath = await this.getModelFullPath(model);
-      if (!isModelFilePath(destinationPath)) {
+      const inFolder = isSafPath(destinationPath);
+      if (!inFolder && !isModelFilePath(destinationPath)) {
         throw new Error(`Invalid model download path: ${destinationPath}`);
+      }
+      if (inFolder) {
+        runInAction(() => {
+          model.safPath = destinationPath;
+        });
+        // The file may still be there from before the model was removed
+        if (await modelFolders.fileExistsInFolder(destinationPath)) {
+          runInAction(() => {
+            model.isDownloaded = true;
+            model.progress = 100;
+          });
+          if (model.modelType !== ModelType.PROJECTION) {
+            await this.fetchAndPersistGGUFMetadata(model);
+          }
+          await this._downloadProjectionModelIfNeeded(model);
+          await this._downloadDraftModelIfNeeded(model);
+          return;
+        }
       }
       const authToken = hfStore.shouldUseToken ? hfStore.hfToken : null;
       await downloadManager.startDownload(model, destinationPath, authToken);
@@ -1922,6 +2009,10 @@ class ModelStore {
       const _model = this.models[modelIndex];
       if (!_model.isDownloaded) {
         runInAction(() => {
+          // Its file is still in the folder and must not come back on a scan
+          if (_model.safDetached && _model.safPath) {
+            modelFolderStore.ignore(_model.safPath);
+          }
           this.models.splice(modelIndex, 1);
         });
         return true;
@@ -1981,7 +2072,9 @@ class ModelStore {
     }
 
     const filePath = await this.getModelFullPath(_model);
-    if (_model.isLocal || _model.origin === ModelOrigin.LOCAL) {
+    if (isSafPath(filePath)) {
+      await this.removeFolderModel(_model);
+    } else if (_model.isLocal || _model.origin === ModelOrigin.LOCAL) {
       // Local models are always removed from the list, when the file is deleted.
 
       // Check if we need to release context (if this model is currently active)
@@ -2083,7 +2176,20 @@ class ModelStore {
         return;
       }
 
-      const modelInfo = await loadLlamaModelInfo(filePath);
+      await modelFolders.withModelFiles([filePath], ([file]) =>
+        this.readAndStoreGGUFMetadata(model, file!),
+      );
+    } catch (error) {
+      console.warn('[ModelStore] Failed to fetch GGUF metadata:', error);
+    }
+  };
+
+  private readAndStoreGGUFMetadata = async (
+    model: Model,
+    {nativePath, readPath}: modelFolders.ModelFile,
+  ) => {
+    try {
+      const modelInfo = await loadLlamaModelInfo(nativePath);
       if (!modelInfo || typeof modelInfo !== 'object') {
         console.warn('[ModelStore] Invalid model info returned');
         return;
@@ -2094,10 +2200,10 @@ class ModelStore {
         return;
       }
       const has_trunk = metadata.nextn_predict_layers
-        ? await this.readHasTrunk(model, filePath, modelInfo)
+        ? await this.readHasTrunk(model, readPath, modelInfo)
         : undefined;
       const {tied_embd_bytes, lazy_bytes} = await readTensorTailBytes(
-        filePath,
+        readPath,
         modelInfo as Record<string, unknown>,
         metadata.architecture,
         model.size,
@@ -2556,15 +2662,20 @@ class ModelStore {
       const contextInitParams = createContextInitParams(effectiveSettings);
 
       const t0 = Date.now();
-      const ctx = await initLlama(
-        {
-          model: filePath,
-          ...effectiveSettings, // Use effectiveSettings without version for llama.rn
-          use_progress_callback: true,
-        },
-        (_progress: number) => {
-          //console.log('progress: ', _progress);
-        },
+      const ctx = await modelFolders.withModelFiles(
+        [filePath, effectiveSettings.model_draft],
+        ([file, draft]) =>
+          initLlama(
+            {
+              model: file!.nativePath,
+              ...effectiveSettings, // Use effectiveSettings without version for llama.rn
+              ...(draft && {model_draft: draft.nativePath}),
+              use_progress_callback: true,
+            },
+            (_progress: number) => {
+              //console.log('progress: ', _progress);
+            },
+          ),
       );
       const t1 = Date.now();
       console.log('init time: ', t1 - t0);
@@ -2581,14 +2692,18 @@ class ModelStore {
 
           // Initialize multimodal with the new API format
           // Apply effective value: clamp image_max_tokens to n_ctx
-          const success = await ctx.initMultimodal({
-            path: mmProjPath,
-            use_gpu: !this.contextInitParams.no_gpu_devices,
-            image_max_tokens: Math.min(
-              this.contextInitParams.image_max_tokens ?? 512,
-              this.contextInitParams.n_ctx,
-            ),
-          });
+          const success = await modelFolders.withModelFiles(
+            [mmProjPath],
+            ([projector]) =>
+              ctx.initMultimodal({
+                path: projector!.nativePath,
+                use_gpu: !this.contextInitParams.no_gpu_devices,
+                image_max_tokens: Math.min(
+                  this.contextInitParams.image_max_tokens ?? 512,
+                  this.contextInitParams.n_ctx,
+                ),
+              }),
+          );
 
           if (!success) {
             console.error('Failed to initialize multimodal support');
@@ -3236,29 +3351,7 @@ class ModelStore {
       console.warn('[ModelStore] Failed to read file size:', e);
     }
 
-    const defaultSettings = getLocalModelDefaultSettings();
-
-    const model: Model = {
-      id: uuidv4(), // Generate a unique ID
-      author: '',
-      name: filename,
-      size: fileSize,
-      params: 0, // Will be updated after GGUF metadata read
-      isDownloaded: true,
-      downloadUrl: '',
-      hfUrl: '',
-      progress: 0,
-      filename,
-      fullPath: localFilePath,
-      isLocal: true, // Kept for backward compatibility
-      origin: ModelOrigin.LOCAL,
-      defaultChatTemplate: {...defaultSettings.chatTemplate},
-      chatTemplate: {...defaultSettings.chatTemplate},
-      defaultStopWords: [...(defaultSettings?.completionParams?.stop || [])],
-      stopWords: [...(defaultSettings?.completionParams?.stop || [])],
-      defaultCompletionSettings: defaultSettings.completionParams,
-      completionSettings: {...defaultSettings.completionParams},
-    };
+    const model = this.createLocalModel(localFilePath, filename, fileSize);
 
     runInAction(() => {
       this.models.push(model);
@@ -3273,6 +3366,247 @@ class ModelStore {
       await this.fetchAndPersistGGUFMetadata(observableModel);
     }
   };
+
+  private createLocalModel = (
+    path: string,
+    filename: string,
+    size: number,
+  ): Model => {
+    const defaultSettings = getLocalModelDefaultSettings();
+
+    return {
+      id: uuidv4(), // Generate a unique ID
+      author: '',
+      name: filename,
+      size,
+      params: 0, // Will be updated after GGUF metadata read
+      isDownloaded: true,
+      downloadUrl: '',
+      hfUrl: '',
+      progress: 0,
+      filename,
+      fullPath: path,
+      isLocal: true, // Kept for backward compatibility
+      origin: ModelOrigin.LOCAL,
+      defaultChatTemplate: {...defaultSettings.chatTemplate},
+      chatTemplate: {...defaultSettings.chatTemplate},
+      defaultStopWords: [...(defaultSettings?.completionParams?.stop || [])],
+      stopWords: [...(defaultSettings?.completionParams?.stop || [])],
+      defaultCompletionSettings: defaultSettings.completionParams,
+      completionSettings: {...defaultSettings.completionParams},
+    };
+  };
+
+  // ---- Folders granted through the Storage Access Framework ----
+
+  private folderScan: Promise<void> = Promise.resolve();
+
+  /**
+   * Reconciles the list with what the granted folders contain. Scans are
+   * serialized; a failed one is logged and leaves the list as it was.
+   */
+  syncModelFolders = (): Promise<void> => {
+    this.folderScan = this.folderScan
+      .then(() => this.scanModelFolders())
+      .catch(error => {
+        console.warn('[ModelStore] Folder scan failed:', error);
+      });
+    return this.folderScan;
+  };
+
+  private scanModelFolders = async () => {
+    await modelFolderStore.ready;
+    const folders = modelFolderStore.folders.slice();
+    const isFolderModel = (model: Model) =>
+      model.origin === ModelOrigin.LOCAL && isSafPath(model.fullPath);
+    if (
+      !modelFolders.modelFoldersSupported() ||
+      (folders.length === 0 &&
+        !this.models.some(model => isFolderModel(model) || model.safPath))
+    ) {
+      return;
+    }
+
+    const granted = new Set(await modelFolders.getGrantedFolders());
+    const found: FolderModel[] = [];
+    const scanned = new Set<string>();
+    for (const folder of folders) {
+      if (!granted.has(folder.uri)) {
+        continue;
+      }
+      try {
+        const files = await modelFolders.listModels(folder.uri);
+        found.push(...toFolderModels(folder.uri, files));
+        scanned.add(folder.uri);
+      } catch (error) {
+        console.warn('[ModelStore] Could not scan', folder.label, error);
+      }
+    }
+    modelFolderStore.setUnreachable(
+      folders.map(folder => folder.uri).filter(uri => !scanned.has(uri)),
+    );
+
+    // Files that belong to a downloadable model are shown by that model
+    const claimed = new Set<string>();
+    for (const model of this.models) {
+      if (model.origin === ModelOrigin.LOCAL || model.isLocal) {
+        continue;
+      }
+      const path = await this.getModelFullPath(model).catch(() => undefined);
+      if (isSafPath(path)) {
+        claimed.add(path);
+      }
+    }
+    // Overlapping folders list the same file twice
+    const claimedDocuments = new Set(
+      found.filter(file => claimed.has(file.path)).map(f => f.documentId),
+    );
+    const listed: FolderModel[] = [];
+    for (const file of found) {
+      if (
+        !claimedDocuments.has(file.documentId) &&
+        !modelFolderStore.ignoredPaths.includes(file.path)
+      ) {
+        claimedDocuments.add(file.documentId);
+        listed.push(file);
+      }
+    }
+    const listedPaths = new Set(listed.map(file => file.path));
+    const configured = new Set(folders.map(folder => folder.uri));
+
+    const gone = this.models.filter(model => {
+      if (!isFolderModel(model)) {
+        return false;
+      }
+      const {treeUri} = splitSafPath(model.fullPath!);
+      if (!configured.has(treeUri)) {
+        return true;
+      }
+      // An unreachable folder (card removed, access revoked) keeps its models
+      return scanned.has(treeUri) && !listedPaths.has(model.fullPath!);
+    });
+    const releaseActive = gone.some(model => model.id === this.activeModelId);
+
+    runInAction(() => {
+      this.models = this.models.filter(model => !gone.includes(model));
+
+      const known = new Map(
+        this.models
+          .filter(isFolderModel)
+          .map(model => [model.fullPath!, model]),
+      );
+      for (const file of listed) {
+        const model = known.get(file.path);
+        if (model) {
+          model.size = file.size;
+          model.isDownloaded = true;
+          continue;
+        }
+        const added = this.createLocalModel(
+          file.path,
+          file.filename,
+          file.size,
+        );
+        if (file.isProjection) {
+          added.modelType = ModelType.PROJECTION;
+        }
+        this.models.push(added);
+      }
+      this.linkFolderProjections(listed);
+    });
+
+    if (releaseActive) {
+      await this.releaseContext(true);
+    }
+    await this.refreshDownloadStatuses();
+
+    const unread = this.models.filter(
+      model =>
+        isFolderModel(model) &&
+        listedPaths.has(model.fullPath!) &&
+        model.modelType !== ModelType.PROJECTION &&
+        !model.ggufMetadata,
+    );
+    for (const model of unread) {
+      await this.fetchAndPersistGGUFMetadata(model);
+    }
+  };
+
+  /** Gives folder models vision when a projector sits beside them. */
+  private linkFolderProjections = (files: FolderModel[]) => {
+    const byPath = new Map(
+      this.models
+        .filter(model => model.origin === ModelOrigin.LOCAL)
+        .map(model => [model.fullPath!, model]),
+    );
+    const pairs = pairProjections(files);
+
+    for (const file of files) {
+      const model = byPath.get(file.path);
+      if (!model || file.isProjection) {
+        continue;
+      }
+      const pair = pairs.get(file.path);
+      if (!pair) {
+        if (model.supportsMultimodal) {
+          model.supportsMultimodal = false;
+          model.modelType = undefined;
+          model.capabilities = undefined;
+          model.compatibleProjectionModels = undefined;
+          model.defaultProjectionModel = undefined;
+        }
+        continue;
+      }
+      const ids = pair.projections.map(path => byPath.get(path)!.id);
+      model.supportsMultimodal = true;
+      model.modelType = ModelType.VISION;
+      model.capabilities = ['vision'];
+      model.compatibleProjectionModels = ids;
+      model.visionEnabled ??= true;
+      if (
+        !model.defaultProjectionModel ||
+        !ids.includes(model.defaultProjectionModel)
+      ) {
+        model.defaultProjectionModel = byPath.get(pair.recommended)!.id;
+      }
+    }
+  };
+
+  /** Takes a model off the list; its file stays in the folder. */
+  private removeFolderModel = async (model: Model) => {
+    const releaseActive = this.activeModelId === model.id;
+    runInAction(() => {
+      if (model.origin === ModelOrigin.LOCAL || model.isLocal) {
+        modelFolderStore.ignore(model.fullPath!);
+        this.models = this.models.filter(other => other !== model);
+      } else {
+        model.safDetached = true;
+        model.isDownloaded = false;
+        model.progress = 0;
+      }
+    });
+    if (releaseActive) {
+      await this.releaseContext(true);
+    }
+  };
+
+  /** Brings back every model removed from the list whose file is still there. */
+  restoreRemovedFolderModels = async () => {
+    runInAction(() => {
+      modelFolderStore.clearIgnored();
+      this.models.forEach(model => {
+        model.safDetached = false;
+      });
+    });
+    await this.syncModelFolders();
+  };
+
+  get removedFolderModelCount(): number {
+    return (
+      modelFolderStore.ignoredPaths.length +
+      this.models.filter(model => model.safDetached).length
+    );
+  }
 
   updateModelChatTemplate = (
     modelId: string,
@@ -3927,6 +4261,12 @@ class ModelStore {
       return; // Not downloaded, nothing to cleanup
     }
 
+    // A projector found in a folder costs nothing to keep, and another model
+    // added beside it later needs it
+    if (isSafPath(projectionModel.fullPath)) {
+      return;
+    }
+
     // For automatic cleanup, check if there are any dependent models
     const dependentModels =
       this.getDownloadedLLMsUsingProjectionModel(projectionModelId);
@@ -4212,6 +4552,9 @@ class ModelStore {
         return;
       }
       const filePath = await this.getModelFullPath(model);
+      if (isSafPath(filePath)) {
+        return;
+      }
       const hash = await getSHA256Hash(filePath);
       runInAction(() => {
         model.hash = hash;

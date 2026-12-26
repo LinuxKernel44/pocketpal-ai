@@ -12,6 +12,7 @@ import {createStyles} from './styles';
 import {modelStore} from '../../store';
 
 import {Model} from '../../utils/types';
+import {isSafPath} from '../../utils/safPath';
 import {L10nContext, formatBytes} from '../../utils';
 
 interface ProjectionModelSelectorProps {
@@ -124,10 +125,16 @@ export const ProjectionModelSelector = observer(
         projectionModel.id,
       );
 
-      let message = l10n.models.multimodal.deleteProjectionMessage;
+      const inFolder = isSafPath(
+        projectionModel.fullPath ?? projectionModel.safPath,
+      );
+      const question = inFolder
+        ? l10n.models.folders.removeKeepsFile
+        : l10n.models.multimodal.deleteProjectionMessage;
+      let message = question;
       if (dependentModels.length > 0) {
         const modelNames = dependentModels.map(m => m.name).join(', ');
-        message = `${l10n.models.multimodal.deleteProjectionMessage}\n\n${l10n.models.multimodal.dependentModels} ${modelNames}\n\n${l10n.models.multimodal.visionWillBeDisabled}`;
+        message = `${question}\n\n${l10n.models.multimodal.dependentModels} ${modelNames}\n\n${l10n.models.multimodal.visionWillBeDisabled}`;
       }
 
       // Show confirmation dialog (always allow deletion for manual action)

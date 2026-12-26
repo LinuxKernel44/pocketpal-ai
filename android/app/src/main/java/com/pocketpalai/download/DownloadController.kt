@@ -5,7 +5,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.UUID
 
 class DownloadController(
@@ -16,6 +15,7 @@ class DownloadController(
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val foregroundRoute: Boolean = RunnerPolicy.foregroundService,
+    private val targets: DownloadTargets = DownloadTargets { FileDownloadTarget(it) },
 ) {
     data class StartRequest(
         val url: String,
@@ -136,7 +136,9 @@ class DownloadController(
 
     private suspend fun deletePart(destination: String) {
         runs.withDestinationLock(destination) {
-            File(destination + DownloadEngine.PART_SUFFIX).delete()
+            // A folder the user no longer grants cannot be cleaned, and must not block a cancel.
+            runCatching { targets.forDestination(destination).deletePart() }
+                .onFailure { Log.w(TAG, "Could not remove the partial download for $destination", it) }
         }
     }
 

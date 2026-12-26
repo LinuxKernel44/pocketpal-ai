@@ -20,7 +20,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLPeerUnverifiedException
 
@@ -31,6 +30,7 @@ class DownloadEngine(
     private val now: () -> Long = SystemClock::elapsedRealtime,
     private val sleep: suspend (Long) -> Unit = { delay(it) },
     private val openPart: (File, Boolean) -> OutputStream = { file, append -> FileOutputStream(file, append) },
+    private val targets: DownloadTargets = DownloadTargets { FileDownloadTarget(it, openPart) },
 ) {
     enum class Outcome { RESCHEDULE, DONE }
 
@@ -79,7 +79,8 @@ class DownloadEngine(
 
     private suspend fun finish(row: DownloadEntity, end: End): Outcome {
         val id = row.id
-        fun keptBytes() = File(row.destination + PART_SUFFIX).let { if (it.exists()) it.length() else 0 }
+        // Losing the folder must still record the failure, so an unreadable part counts as empty.
+        fun keptBytes() = runCatching { targets.forDestination(row.destination).partLength() }.getOrDefault(0)
         Log.d(TAG, "Run for $id ended: $end")
         return when (end) {
             End.Completed -> {
@@ -119,8 +120,7 @@ class DownloadEngine(
         private val progressIntervalMs: Long,
         private val onProgress: (Long, Long) -> Unit,
     ) {
-        private val file = File(row.destination)
-        private val part = File(row.destination + PART_SUFFIX)
+        private val target by lazy { targets.forDestination(row.destination) }
         private var etag = row.etag
         private var totalBytes = row.totalBytes
         private var lastByteAt = now()
@@ -133,10 +133,10 @@ class DownloadEngine(
             var bytesAtLastFailure = 0L
             while (true) {
                 if (signal.stopped) return End.Stopped
-                when (val attempt = attempt(if (part.exists()) part.length() else 0L)) {
+                when (val attempt = attempt(target.partLength())) {
                     is Attempt.Finished -> return if (attempt.end == End.Completed) commit() else attempt.end
                     Attempt.Restart -> {
-                        part.delete()
+                        target.deletePart()
                         if (restarted) return End.Failed(REMOTE_CHANGED_ERROR)
                         restarted = true
                         etag = null
@@ -154,22 +154,22 @@ class DownloadEngine(
         }
 
         private suspend fun adopt(): End? {
-            if (part.exists() || !file.exists()) return null
+            if (target.partExists() || !target.exists()) return null
             val newerCompleted = dao.byDestination(row.destination).any {
                 it.id != row.id && it.status == DownloadStatus.COMPLETED && it.createdAt > row.createdAt
             }
             if (newerCompleted) return End.Superseded
             if (row.totalBytes <= 0) {
                 Log.d(TAG, "Discarding in-place file of unknown size for ${row.id}")
-                if (!file.delete()) return End.Failed("Could not remove the previous download")
+                if (!target.delete()) return End.Failed("Could not remove the previous download")
                 return null
             }
-            if (file.length() == row.totalBytes) {
+            if (target.length() == row.totalBytes) {
                 dao.writeProgress(row.id, row.totalBytes, row.totalBytes)
                 return End.Completed
             }
-            Log.d(TAG, "Adopting in-place partial for ${row.id} as ${part.name}")
-            if (!file.renameTo(part)) return End.Failed("Could not move the partial download aside")
+            Log.d(TAG, "Adopting in-place partial for ${row.id}")
+            if (!target.moveAsideAsPart()) return End.Failed("Could not move the partial download aside")
             return null
         }
 
@@ -260,7 +260,7 @@ class DownloadEngine(
         private suspend fun write(response: Response, append: Boolean, start: Long): Attempt {
             val body = response.body ?: return Attempt.Transient
             val raw = try {
-                openPart(part, append)
+                target.openPart(append)
             } catch (e: IOException) {
                 return Attempt.Finished(End.Failed(storageError(e)))
             }
@@ -301,20 +301,20 @@ class DownloadEngine(
         }
 
         private suspend fun commit(): End {
-            val length = part.length()
+            val length = target.partLength()
             if (dao.writeProgress(row.id, length, totalBytes) == 0) return End.Stopped
             onProgress(length, totalBytes)
             if (totalBytes > 0 && length != totalBytes) {
                 Log.e(TAG, "Size mismatch for ${row.id}: $length != $totalBytes")
-                part.delete()
+                target.deletePart()
                 return End.Failed(SIZE_MISMATCH_ERROR)
             }
-            if (file.name.endsWith(MODEL_SUFFIX, ignoreCase = true) && !startsWithModelMagic(part)) {
+            if (row.destination.endsWith(MODEL_SUFFIX, ignoreCase = true) && !target.partStartsWith(MODEL_MAGIC)) {
                 Log.e(TAG, "Not a model file for ${row.id}: $length bytes without the GGUF magic")
-                part.delete()
+                target.deletePart()
                 return End.Failed(NOT_MODEL_ERROR)
             }
-            if (!part.renameTo(file)) return End.Failed("Could not move the finished download into place")
+            if (!target.commitPart()) return End.Failed("Could not move the finished download into place")
             return End.Completed
         }
 
@@ -334,15 +334,6 @@ class DownloadEngine(
     private fun linkedSize(response: Response): Long? =
         generateSequence(response.priorResponse) { it.priorResponse }
             .firstNotNullOfOrNull { redirect -> redirect.header(LINKED_SIZE)?.toLongOrNull()?.takeIf { it > 0 } }
-
-    private fun startsWithModelMagic(file: File): Boolean =
-        try {
-            val head = ByteArray(MODEL_MAGIC.size)
-            RandomAccessFile(file, "r").use { it.readFully(head) }
-            head.contentEquals(MODEL_MAGIC)
-        } catch (_: IOException) {
-            false
-        }
 
     private fun strongEtag(response: Response): String? =
         response.header("ETag")?.takeUnless { it.startsWith("W/") }
@@ -408,6 +399,7 @@ class DownloadEngine(
                 instance ?: DownloadEngine(
                     DownloadDatabase.getInstance(context.applicationContext).downloadDao(),
                     DownloadRuns.process,
+                    targets = downloadTargets(context.applicationContext),
                 ).also { instance = it }
             }
     }
