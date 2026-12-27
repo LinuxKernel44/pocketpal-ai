@@ -89,7 +89,37 @@
     "openCL": "OpenCL (expérimental)",
     "openCLDescription": "Acceleration GPU pour Adreno GPUs. prompt plus rapide, generation ne sera pas toujours plus rapide.",
     "openCLNotAvailable": "OpenCL n'es pas disponible sur cet appareil. Nécessite un GPU adreno avec i8mm et dotprod CPU.",
-    "deviceSelection": "Choix de l'appareil"
+    "deviceSelection": "Choix de l'appareil",
+    "internetSearch": {
+      "title": "Recherche internet",
+      "description": "Permet à tes modèles de chercher sur le web. DuckDuckGo fonctionne sans compte ; les autres moteurs utilisent ton serveur ou ta clé API. PocketPal ne détient jamais tes clés et ne relaie pas tes recherches.",
+      "providerLabel": "Moteur de recherche",
+      "providerGated": "Bientôt",
+      "keyLabel": "Clé API",
+      "keyIsSet": "Une clé est enregistrée pour {{provider}}.",
+      "keyNotSet": "Aucune clé pour {{provider}}.",
+      "keyOptional": "Pas de clé nécessaire pour {{provider}}. Ajoutes-en une pour des limites plus hautes.",
+      "setKeyButton": "Ajouter la clé",
+      "updateKeyButton": "Modifier la clé",
+      "clearKeyButton": "Effacer la clé",
+      "keyInputPlaceholder": "Colle ta clé API {{provider}}",
+      "keyUpdateError": "Impossible de mettre à jour la clé. Réessaie.",
+      "showKeyAccessibilityLabel": "Afficher la clé API",
+      "hideKeyAccessibilityLabel": "Masquer la clé API",
+      "resultCountLabel": "Résultats par recherche",
+      "resultCountDescription": "Moins de résultats laissent plus de place dans le contexte du modèle.",
+      "consentTitle": "Les recherches quittent ton appareil",
+      "consentDescription": "Une fois activée, chaque discussion peut chercher sur le web. Un modèle qui sait utiliser des outils rédige lui-même la requête. Pour un modèle qui ne sait pas, chaque message que tu envoies sert de requête. La requête part par internet vers le moteur choisi. Quand un modèle lit une page, l'adresse et le contenu peuvent passer par un service de lecture (r.jina.ai) si le moteur n'a pas le sien. Les clés et les requêtes ne sont jamais envoyées à PocketPal.",
+      "consentAccept": "J'ai compris",
+      "consentRequired": "Accepte l'avertissement ci-dessus pour ajouter une clé et activer la recherche.",
+      "consentGivenTitle": "La recherche sur le web est activée",
+      "consentGivenDescription": "Les requêtes et les lectures de pages peuvent quitter ton appareil comme décrit ci-dessus.",
+      "consentRevoke": "Désactiver",
+      "searxngUrlLabel": "Adresse SearXNG",
+      "searxngUrlDescription": "Le format JSON doit être activé sur ton instance.",
+      "searxngKeyHint": "Facultatif. Saisis le jeton d'accès, ou utilisateur:motdepasse, si ton instance le demande.",
+      "keyless": "{{provider}} ne demande pas de clé."
+    }
   },
   "memory": {
     "shortWarning": "Alerte mémoire"
