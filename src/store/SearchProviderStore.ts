@@ -58,7 +58,7 @@ class SearchProviderStore {
   constructor() {
     makeAutoObservable(this);
 
-    makePersistable(this, {
+    const hydrated = makePersistable(this, {
       name: 'SearchProviderStore',
       properties: [
         'activeProviderId',
@@ -69,7 +69,21 @@ class SearchProviderStore {
       storage: AsyncStorage,
     }).then(() => this.normalizeHydratedPrefs());
 
-    this.loadKeysFromSecureStorage();
+    Promise.all([hydrated, this.loadKeysFromSecureStorage()]).then(() =>
+      this.dropUnusedProvider(),
+    );
+  }
+
+  // Brave used to be the default and was saved along with other prefs. A
+  // provider that needs a key, has none and was never agreed to was not chosen.
+  private dropUnusedProvider() {
+    if (!this.hasConsentedToSearch && !this.isProviderConfigured) {
+      if (this.activeProviderId !== 'searxng') {
+        runInAction(() => {
+          this.activeProviderId = DEFAULT_PROVIDER;
+        });
+      }
+    }
   }
 
   // Persisted prefs skip the setters — re-validate after hydration so a stale

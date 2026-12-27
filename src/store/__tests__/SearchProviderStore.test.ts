@@ -142,6 +142,39 @@ describe('SearchProviderStore', () => {
     });
   });
 
+  describe('a saved provider that was never set up', () => {
+    // The constructor runs this once prefs and keys have both loaded.
+    const load = (store: InstanceType<typeof SearchProviderStore>) =>
+      (store as any).dropUnusedProvider();
+
+    it('gives way to the default when nothing was agreed to', async () => {
+      const store = await newStore();
+      store.activeProviderId = 'brave';
+      load(store);
+      expect(store.activeProviderId).toBe('duckduckgo');
+    });
+
+    it('is kept once it has a key, or once search was agreed to', async () => {
+      const store = await newStore();
+      store.setActiveProvider('brave');
+      await store.setKey('brave', 'k');
+      load(store);
+      expect(store.activeProviderId).toBe('brave');
+
+      await store.clearKey('brave');
+      store.setConsent(true);
+      load(store);
+      expect(store.activeProviderId).toBe('brave');
+    });
+
+    it('keeps SearXNG while its address is still to be typed', async () => {
+      const store = await newStore();
+      store.setActiveProvider('searxng');
+      load(store);
+      expect(store.activeProviderId).toBe('searxng');
+    });
+  });
+
   describe('post-hydration normalization (persisted prefs bypass setters)', () => {
     it('resets a persisted gated/unknown provider to the default', async () => {
       const store = await newStore();
