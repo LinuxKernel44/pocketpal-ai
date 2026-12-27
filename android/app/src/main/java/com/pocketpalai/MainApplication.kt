@@ -18,6 +18,7 @@ import com.pocketpal.NavigationBarPackage
 import com.pocketpal.download.DownloadPackage
 import com.pocketpal.modelfolders.ModelFoldersPackage
 import com.pocketpal.speech.SpeechPlaybackPackage
+import com.pocketpal.keepalive.KeepAlivePackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -33,6 +34,7 @@ class MainApplication : Application(), ReactApplication {
               add(ModelFoldersPackage())
               add(NavigationBarPackage())
               add(SpeechPlaybackPackage())
+              add(KeepAlivePackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

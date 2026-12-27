@@ -281,7 +281,9 @@ class ModelStore {
   }
 
   appState: AppStateStatus = AppState.currentState as AppStateStatus;
-  useAutoRelease: boolean = true;
+  useAutoRelease: boolean = false;
+  /** 1 once a saved `useAutoRelease` follows the keep-loaded default. */
+  autoReleaseDefaultVersion: number = 0;
   // UI loading state - true during model load/release transitions
   isContextLoading: boolean = false;
   loadingModel: Model | undefined = undefined;
@@ -391,6 +393,7 @@ class ModelStore {
         'deviceTier',
         'rulesVersion',
         'useAutoRelease',
+        'autoReleaseDefaultVersion',
         'contextInitParams',
         'lastUsedModelId',
         'wasAutoReleased',
@@ -401,6 +404,7 @@ class ModelStore {
       ],
       storage: AsyncStorage,
     }).then(async () => {
+      this.adoptKeepLoadedDefault();
       await this.initializeThreadCount();
       this.initializeStore();
     });
@@ -452,6 +456,17 @@ class ModelStore {
         });
       },
     });
+  }
+
+  // Installs saved with the old default move over once; the switch is the
+  // user's from there.
+  private adoptKeepLoadedDefault() {
+    if (this.autoReleaseDefaultVersion < 1) {
+      runInAction(() => {
+        this.useAutoRelease = false;
+        this.autoReleaseDefaultVersion = 1;
+      });
+    }
   }
 
   private async initializeThreadCount() {
@@ -1358,6 +1373,26 @@ class ModelStore {
       this.wasAutoReleased = false;
       this.lastAutoReleasedModelId = undefined;
     });
+  };
+
+  /** Unloads a model left unused; reopening the app loads it again. */
+  releaseIdleModel = async () => {
+    // Let a reply in progress, the API server's included, finish: this turn
+    // comes after it and takes no engine.
+    await this.generationSlot.acquire(
+      async () => {},
+      () => null,
+    );
+    const id = this.activeModelId;
+    if (
+      !id ||
+      this.appState === 'active' ||
+      this.activeModel?.origin === ModelOrigin.REMOTE
+    ) {
+      return;
+    }
+    this.markAutoReleased(id);
+    await this.releaseContext();
   };
 
   checkAndReloadAutoReleasedModel = async () => {

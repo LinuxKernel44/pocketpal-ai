@@ -80,6 +80,7 @@ class MockModelStore {
   updateModelHash: jest.Mock;
   fetchAndUpdateModelFileDetails: jest.Mock;
   manualReleaseContext: jest.Mock;
+  releaseIdleModel: jest.Mock;
   addHFModel: jest.Mock;
   registerOnboardingPalModel: jest.Mock;
   downloadHFModel: jest.Mock;
@@ -148,6 +149,7 @@ class MockModelStore {
       updateModelHash: false,
       fetchAndUpdateModelFileDetails: false,
       manualReleaseContext: false,
+      releaseIdleModel: false,
       addHFModel: false,
       registerOnboardingPalModel: false,
       downloadHFModel: false,
@@ -225,7 +227,8 @@ class MockModelStore {
     this.fetchAndUpdateModelFileDetails = jest
       .fn()
       .mockResolvedValue(undefined);
-    this.manualReleaseContext = jest.fn();
+    this.manualReleaseContext = jest.fn().mockResolvedValue(undefined);
+    this.releaseIdleModel = jest.fn().mockResolvedValue(undefined);
     this.addHFModel = jest.fn();
     this.registerOnboardingPalModel = jest.fn().mockImplementation(
       async (entry: {

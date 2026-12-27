@@ -47,6 +47,8 @@ export const mockUiStore = {
   toolCompatWarnedModels: [] as string[],
   hasWarnedToolCompat: jest.fn(() => false),
   markToolCompatWarned: jest.fn(),
+  hasAskedSystemPermissions: false,
+  markSystemPermissionsAsked: jest.fn(),
   hasCompletedOnboarding: true,
   onboardingTopicsSnapshot: [] as string[],
   onboardingState: {

@@ -61,6 +61,8 @@ import {
 } from './src/screens';
 import PalsScreen from './src/screens/PalsScreen';
 import {OnboardingStack} from './src/screens/OnboardingScreens';
+import {initKeepAlive} from './src/services/keepAlive';
+import {requestStartupPermissions} from './src/services/keepAlive/permissions';
 
 // Check if app is in debug mode
 const isDebugMode = __DEV__;
@@ -119,6 +121,14 @@ const App = observer(() => {
     asrStore.init().catch(() => {
       // init() swallows its own errors; catch to satisfy no-floating-promises.
     });
+  }, []);
+
+  React.useEffect(() => {
+    initKeepAlive();
+    // System dialogs would block the automation build.
+    if (!__E2E__) {
+      requestStartupPermissions();
+    }
   }, []);
 
   React.useEffect(() => {

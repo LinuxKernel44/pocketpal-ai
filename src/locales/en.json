@@ -108,7 +108,7 @@
     "ttsAvailabilityLowMemoryWarning": "Your device's memory is low — this may not work reliably.",
     "modelLoadingSettings": "Model Loading Settings",
     "autoOffloadLoad": "Auto Offload/Load",
-    "autoOffloadLoadDescription": "Offload model when app is in background.",
+    "autoOffloadLoadDescription": "Offload model when app is in background. Leave off to keep it loaded for up to 30 minutes, with a notification.",
     "autoNavigateToChat": "Auto-Navigate to Chat",
     "autoNavigateToChatDescription": "Navigate to chat when loading starts.",
     "appSettings": "App Settings",
@@ -286,6 +286,21 @@
         "stoppedListening": "The server stopped unexpectedly. Turn it off and on again.",
         "keyUnavailable": "Could not read the API key. Unlock your phone, then turn the server off and on again."
       }
+    },
+    "background": {
+      "title": "Notifications and background",
+      "description": "Keeps a loaded model ready while you use other apps, with a notification. It is unloaded after 30 minutes away, or when you swipe PocketPal closed.",
+      "notificationsLabel": "Notifications",
+      "notificationsOn": "Allowed.",
+      "notificationsOff": "Not allowed: the loaded-model notification stays hidden.",
+      "batteryLabel": "Battery optimization",
+      "batteryOn": "PocketPal is exempt.",
+      "batteryOff": "Android may stop PocketPal in the background.",
+      "allow": "Allow",
+      "manage": "Manage",
+      "loadedTitle": "Model loaded",
+      "unloadButton": "Unload",
+      "channelName": "Loaded model"
     }
   },
   "memory": {

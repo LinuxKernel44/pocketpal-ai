@@ -48,6 +48,7 @@ import {
 } from '../../components';
 import {AuthSheet} from '../../components/PalsHub';
 import {AccountCard} from './AccountCard';
+import {BackgroundCard} from './BackgroundCard';
 import {LocalApiServerCard} from './LocalApiServerCard';
 import {PurchasesCard} from './PurchasesCard';
 
@@ -995,6 +996,9 @@ export const SettingsScreen: React.FC = observer(() => {
               </Text>
             </Card.Content>
           </Card>
+
+          {/* Notification and battery permissions */}
+          <BackgroundCard />
 
           {/* Model Loading Settings */}
           <Card elevation={0} style={styles.card}>

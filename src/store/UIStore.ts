@@ -65,6 +65,8 @@ export class UIStore {
   // Once flipped true, the OnboardingStack never re-mounts in this app
   // lifetime.
   hasCompletedOnboarding: boolean = false;
+  /** The first launch's notification and battery requests were made. */
+  hasAskedSystemPermissions: boolean = false;
 
   // Frozen at onboarding completion; consumed by future Homepage
   // pal-suggestion surfaces. Never re-edited after the single write in
@@ -121,6 +123,7 @@ export class UIStore {
         '_language',
         'toolCompatWarnedModels',
         'hasCompletedOnboarding',
+        'hasAskedSystemPermissions',
         'onboardingTopicsSnapshot',
       ],
       storage: AsyncStorage,
@@ -204,6 +207,12 @@ export class UIStore {
   setOnboardingModelId(modelId: string | null) {
     runInAction(() => {
       this.onboardingState.selectedModelId = modelId;
+    });
+  }
+
+  markSystemPermissionsAsked() {
+    runInAction(() => {
+      this.hasAskedSystemPermissions = true;
     });
   }
 
