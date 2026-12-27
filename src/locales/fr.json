@@ -62,7 +62,7 @@
     "valueCacheTypeDisabledDescription": "Activez Flash Attention pour modifier le type de cache",
     "modelLoadingSettings": "Paramètres de chargement du modèle",
     "autoOffloadLoad": "Déchargement/Chargement auto",
-    "autoOffloadLoadDescription": "Décharger le modèle quand l'application est en arrière-plan.",
+    "autoOffloadLoadDescription": "Décharge le modèle quand l'application passe en arrière-plan. Laisse désactivé pour le garder chargé jusqu'à 30 minutes, avec une notification.",
     "autoNavigateToChat": "Navigation auto vers le chat",
     "autoNavigateToChatDescription": "Naviguer vers le chat quand le chargement commence.",
     "appSettings": "Paramètres de l'application",
@@ -119,6 +119,21 @@
       "searxngUrlDescription": "Le format JSON doit être activé sur ton instance.",
       "searxngKeyHint": "Facultatif. Saisis le jeton d'accès, ou utilisateur:motdepasse, si ton instance le demande.",
       "keyless": "{{provider}} ne demande pas de clé."
+    },
+    "background": {
+      "title": "Notifications et arrière-plan",
+      "description": "Garde le modèle chargé prêt pendant que tu utilises d'autres applications, avec une notification. Il est déchargé après 30 minutes d'absence, ou quand tu fermes PocketPal en le balayant.",
+      "notificationsLabel": "Notifications",
+      "notificationsOn": "Autorisées.",
+      "notificationsOff": "Non autorisées : la notification du modèle chargé reste cachée.",
+      "batteryLabel": "Optimisation de la batterie",
+      "batteryOn": "PocketPal est exempté.",
+      "batteryOff": "Android peut arrêter PocketPal en arrière-plan.",
+      "allow": "Autoriser",
+      "manage": "Gérer",
+      "loadedTitle": "Modèle chargé",
+      "unloadButton": "Décharger",
+      "channelName": "Modèle chargé"
     }
   },
   "memory": {
