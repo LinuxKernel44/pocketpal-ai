@@ -5,6 +5,7 @@ import * as Keychain from 'react-native-keychain';
 
 import type {SearchProviderId} from '../services/search/types';
 import {resetSearchCache} from '../services/search/searchBudget';
+import {searxngBaseUrl} from '../services/search/providers/searxng';
 
 /** Distinct Keychain service per provider so iOS entries co-exist. */
 const keychainService = (id: SearchProviderId): string =>
@@ -17,10 +18,20 @@ export interface SearchProviderMeta {
   selectable: boolean;
   /** False for providers that work without a key (the key only raises limits). Defaults to true. */
   requiresKey?: boolean;
+  /** True when no key exists at all, so none is asked for. */
+  keyless?: boolean;
 }
 
 /** Parallel ships gated (not selectable) until its free-tier/PAYG terms are confirmed. */
 export const SEARCH_PROVIDERS: SearchProviderMeta[] = [
+  {
+    id: 'duckduckgo',
+    label: 'DuckDuckGo',
+    selectable: true,
+    requiresKey: false,
+    keyless: true,
+  },
+  {id: 'searxng', label: 'SearXNG', selectable: true, requiresKey: false},
   {id: 'tavily', label: 'Tavily', selectable: true},
   {id: 'brave', label: 'Brave', selectable: true},
   {id: 'exa', label: 'Exa', selectable: true},
@@ -29,7 +40,7 @@ export const SEARCH_PROVIDERS: SearchProviderMeta[] = [
   {id: 'parallel', label: 'Parallel', selectable: false},
 ];
 
-const DEFAULT_PROVIDER: SearchProviderId = 'brave';
+const DEFAULT_PROVIDER: SearchProviderId = 'duckduckgo';
 const DEFAULT_RESULT_COUNT = 5;
 const MIN_RESULT_COUNT = 1;
 const MAX_RESULT_COUNT = 8;
@@ -38,6 +49,8 @@ class SearchProviderStore {
   activeProviderId: SearchProviderId = DEFAULT_PROVIDER;
   resultCount: number = DEFAULT_RESULT_COUNT;
   hasConsentedToSearch = false;
+  /** Address of the user's own SearXNG instance. */
+  searxngUrl = '';
 
   /** In-memory mirror of each provider's BYOK key (source of truth: Keychain). */
   private keys: Partial<Record<SearchProviderId, string>> = {};
@@ -47,7 +60,12 @@ class SearchProviderStore {
 
     makePersistable(this, {
       name: 'SearchProviderStore',
-      properties: ['activeProviderId', 'resultCount', 'hasConsentedToSearch'],
+      properties: [
+        'activeProviderId',
+        'resultCount',
+        'hasConsentedToSearch',
+        'searxngUrl',
+      ],
       storage: AsyncStorage,
     }).then(() => this.normalizeHydratedPrefs());
 
@@ -70,7 +88,9 @@ class SearchProviderStore {
           )
         : DEFAULT_RESULT_COUNT;
     const consent = (this.hasConsentedToSearch as unknown) === true;
+    const url = typeof this.searxngUrl === 'string' ? this.searxngUrl : '';
     runInAction(() => {
+      this.searxngUrl = url;
       this.activeProviderId = provider;
       this.resultCount = count;
       this.hasConsentedToSearch = consent;
@@ -112,6 +132,9 @@ class SearchProviderStore {
   }
 
   get isProviderConfigured(): boolean {
+    if (this.activeProviderId === 'searxng') {
+      return searxngBaseUrl(this.searxngUrl) !== null;
+    }
     return (
       this.isKeyOptional(this.activeProviderId) ||
       this.hasKey(this.activeProviderId)
@@ -129,6 +152,13 @@ class SearchProviderStore {
     }
     runInAction(() => {
       this.activeProviderId = id;
+    });
+    resetSearchCache();
+  }
+
+  setSearxngUrl(url: string) {
+    runInAction(() => {
+      this.searxngUrl = url.trim();
     });
     resetSearchCache();
   }

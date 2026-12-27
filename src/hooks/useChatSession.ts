@@ -13,6 +13,7 @@ import {
   palStore,
   serverStore,
   ttsStore,
+  searchProviderStore,
   uiStore,
 } from '../store';
 import type {GenerationLease} from '../store/generationLease';
@@ -59,9 +60,16 @@ import {
 } from '../utils/completionTypes';
 import {
   collectSystemPromptFragments,
+  deriveToolSchemas,
   seedReadUrlAllowlist,
   talentRegistry,
 } from '../services/talents';
+import {
+  CHAT_WEB_TOOLS,
+  planWebSearch,
+  supportsToolCalls,
+  type WebSearchPlan,
+} from '../services/search/chatSearch';
 import type {ToolDefinition} from '../services/talents/types';
 import {
   agentStateReducer,
@@ -88,6 +96,7 @@ const prepareCompletion = async ({
   l10n,
   currentMessages,
   spoken,
+  remoteModelsWithoutTools,
 }: {
   imageUris: string[];
   message: MessageType.PartialText;
@@ -99,6 +108,7 @@ const prepareCompletion = async ({
   l10n: any;
   currentMessages: MessageType.Any[];
   spoken: boolean;
+  remoteModelsWithoutTools: Set<string>;
 }) => {
   const sessionCompletionSettings =
     await chatSessionStore.getCurrentCompletionSettings();
@@ -158,93 +168,153 @@ const prepareCompletion = async ({
     });
   }
 
-  // Talent-contributed system-prompt fragments (e.g. search grounding). Kept on
-  // the initial messages array so they persist across every follow-up tool turn.
-  const sessionToolNames = (
-    (sessionCompletionSettings?.tools as ToolDefinition[] | undefined) ?? []
-  ).map(tool => tool.function?.name ?? '');
-  const systemPromptFragments = collectSystemPromptFragments(sessionToolNames, {
-    now: new Date(),
-    maxToolTurns: DEFAULT_MAX_TURNS,
-  });
+  const activeModel = modelStore.activeModel;
+  const isRemoteModel = activeModel?.origin === ModelOrigin.REMOTE;
+  const modelCallsTools = isRemoteModel
+    ? !remoteModelsWithoutTools.has(activeModel!.id)
+    : (sessionCompletionSettings as CompletionParams)?.jinja !== false &&
+      supportsToolCalls(
+        (modelStore.context as any)?.model?.chatTemplates?.jinja,
+      );
+  const previousUserText = currentMessages.find(
+    (msg): msg is MessageType.Text =>
+      msg.type === 'text' && msg.author.id !== assistant.id,
+  )?.text;
+  const planFor = (callsTools: boolean): WebSearchPlan =>
+    planWebSearch({
+      canSearch: searchProviderStore.canSearch,
+      modelCallsTools: callsTools,
+      contextLength: modelStore.activeModelCaps.effectiveContextLength,
+      toolNames: (
+        (sessionCompletionSettings?.tools as ToolDefinition[] | undefined) ?? []
+      ).map(tool => tool.function?.name ?? ''),
+      text: message.text,
+      previousUserText,
+      hasImages,
+      now: Date.now(),
+    });
 
-  const messages = assembleMessages(systemMessages, systemPromptFragments, [
-    ...chatMessages,
-    {role: 'user', content: userMessageContent},
-  ]);
+  const buildRequest = (plan: WebSearchPlan) => {
+    // Talent-contributed system-prompt fragments (e.g. search grounding). Kept on
+    // the initial messages array so they persist across every follow-up tool turn.
+    const sessionTools =
+      (sessionCompletionSettings?.tools as ToolDefinition[] | undefined) ?? [];
+    const sessionToolNames = sessionTools.map(
+      tool => tool.function?.name ?? '',
+    );
+    const toolNames = plan.toolNames;
+    const addedTools = deriveToolSchemas(
+      toolNames.filter(name => !sessionToolNames.includes(name)),
+    );
+    const tools = [
+      ...sessionTools.filter(tool =>
+        toolNames.includes(tool.function?.name ?? ''),
+      ),
+      ...addedTools,
+    ];
+    const systemPromptFragments = collectSystemPromptFragments(toolNames, {
+      now: new Date(),
+      maxToolTurns: DEFAULT_MAX_TURNS,
+    });
 
-  // Reseed the read_url exfiltration allowlist for this run; the trust policy
-  // (which sources count) lives in the talents module.
-  seedReadUrlAllowlist(messages, currentMessages);
+    const messages = assembleMessages(systemMessages, systemPromptFragments, [
+      ...chatMessages,
+      {role: 'user', content: userMessageContent},
+    ]);
 
-  const completionParamsWithAppProps = {
-    ...sessionCompletionSettings,
-    // A spoken reply must start talking at once, not after a reasoning pass.
-    ...(spoken ? {enable_thinking: false, reasoning: {enabled: false}} : {}),
-    messages,
-    stop: stopWords,
+    // Reseed the read_url exfiltration allowlist for this run; the trust policy
+    // (which sources count) lives in the talents module.
+    seedReadUrlAllowlist(messages, currentMessages);
+
+    const completionParamsWithAppProps = {
+      ...sessionCompletionSettings,
+      tools: tools.length > 0 ? tools : undefined,
+      // A spoken reply must start talking at once, not after a reasoning pass.
+      ...(spoken ? {enable_thinking: false, reasoning: {enabled: false}} : {}),
+      messages,
+      stop: stopWords,
+    };
+
+    const cleanCompletionParams = toApiCompletionParams(
+      completionParamsWithAppProps as CompletionParams,
+    );
+
+    // reasoning_format is always 'auto' for the local (llama.rn) path: a no-op for
+    // non-reasoning models and the value that extracts reasoning into
+    // reasoning_content instead of leaking raw channel/think markers into content
+    // (e.g. gemma-4 emits an empty <|channel>thought block even when thinking is
+    // off). On/off is carried solely by enable_thinking. "Off" stays a best-effort
+    // hint — it never strips reasoning the model still returns (rendered by
+    // ReasoningBlock); separate from include_thinking_in_context, which only
+    // governs what prior <think> we SEND.
+    const reasoningCapability = resolveReasoningCapability(
+      modelStore.activeModel,
+      serverStore.remoteReasoning,
+    );
+    const isReasoningCapable = reasoningCapability.isReasoning !== 'no';
+    cleanCompletionParams.reasoning_format = 'auto';
+    // The enable_thinking:false hint only matters for reasoning-capable models;
+    // a non-reasoning model would just ignore it.
+    if (isReasoningCapable && !cleanCompletionParams.enable_thinking) {
+      cleanCompletionParams.chat_template_kwargs = {
+        ...cleanCompletionParams.chat_template_kwargs,
+        enable_thinking: false,
+      };
+    }
+    // Graded effort (gpt-oss-style): carried by the resolver-populated intent.
+    // The stored effort may be another model's; clamp it on the intent, which
+    // the remote engines read too.
+    if (cleanCompletionParams.reasoning) {
+      cleanCompletionParams.reasoning = {
+        ...cleanCompletionParams.reasoning,
+        effort: clampEffort(
+          cleanCompletionParams.reasoning.effort,
+          reasoningCapability.effortValues,
+        ),
+      };
+    }
+    const reasoningEffort = cleanCompletionParams.reasoning?.effort;
+    if (reasoningEffort) {
+      cleanCompletionParams.chat_template_kwargs = {
+        ...cleanCompletionParams.chat_template_kwargs,
+        reasoning_effort: reasoningEffort,
+      };
+    }
+    // Never with thinking off: an off prompt still opens a think block on some
+    // templates, which would arm the budget on the answer.
+    const reasoningBudget =
+      modelStore.activeModel?.origin !== ModelOrigin.REMOTE &&
+      isReasoningCapable &&
+      cleanCompletionParams.enable_thinking
+        ? reasoningBudgetTokens(
+            modelStore.activeModelCaps.effectiveContextLength,
+          )
+        : undefined;
+    if (reasoningBudget === undefined) {
+      delete cleanCompletionParams.thinking_budget_tokens;
+      delete cleanCompletionParams.thinking_budget_message;
+    } else {
+      cleanCompletionParams.thinking_budget_tokens = reasoningBudget;
+      cleanCompletionParams.thinking_budget_message = REASONING_BUDGET_MESSAGE;
+    }
+
+    return {cleanCompletionParams, plan};
   };
 
-  const cleanCompletionParams = toApiCompletionParams(
-    completionParamsWithAppProps as CompletionParams,
-  );
+  const request = buildRequest(planFor(modelCallsTools));
 
-  // reasoning_format is always 'auto' for the local (llama.rn) path: a no-op for
-  // non-reasoning models and the value that extracts reasoning into
-  // reasoning_content instead of leaking raw channel/think markers into content
-  // (e.g. gemma-4 emits an empty <|channel>thought block even when thinking is
-  // off). On/off is carried solely by enable_thinking. "Off" stays a best-effort
-  // hint — it never strips reasoning the model still returns (rendered by
-  // ReasoningBlock); separate from include_thinking_in_context, which only
-  // governs what prior <think> we SEND.
-  const reasoningCapability = resolveReasoningCapability(
-    modelStore.activeModel,
-    serverStore.remoteReasoning,
-  );
-  const isReasoningCapable = reasoningCapability.isReasoning !== 'no';
-  cleanCompletionParams.reasoning_format = 'auto';
-  // The enable_thinking:false hint only matters for reasoning-capable models;
-  // a non-reasoning model would just ignore it.
-  if (isReasoningCapable && !cleanCompletionParams.enable_thinking) {
-    cleanCompletionParams.chat_template_kwargs = {
-      ...cleanCompletionParams.chat_template_kwargs,
-      enable_thinking: false,
-    };
-  }
-  // Graded effort (gpt-oss-style): carried by the resolver-populated intent.
-  // The stored effort may be another model's; clamp it on the intent, which
-  // the remote engines read too.
-  if (cleanCompletionParams.reasoning) {
-    cleanCompletionParams.reasoning = {
-      ...cleanCompletionParams.reasoning,
-      effort: clampEffort(
-        cleanCompletionParams.reasoning.effort,
-        reasoningCapability.effortValues,
-      ),
-    };
-  }
-  const reasoningEffort = cleanCompletionParams.reasoning?.effort;
-  if (reasoningEffort) {
-    cleanCompletionParams.chat_template_kwargs = {
-      ...cleanCompletionParams.chat_template_kwargs,
-      reasoning_effort: reasoningEffort,
-    };
-  }
-  // Never with thinking off: an off prompt still opens a think block on some
-  // templates, which would arm the budget on the answer.
-  const reasoningBudget =
-    modelStore.activeModel?.origin !== ModelOrigin.REMOTE &&
-    isReasoningCapable &&
-    cleanCompletionParams.enable_thinking
-      ? reasoningBudgetTokens(modelStore.activeModelCaps.effectiveContextLength)
+  // A server says whether its model takes tools only by refusing them.
+  const toolsRejectedFallback =
+    isRemoteModel && modelCallsTools && searchProviderStore.canSearch
+      ? () => {
+          remoteModelsWithoutTools.add(activeModel!.id);
+          const retry = buildRequest(planFor(false));
+          return {
+            initialParams: retry.cleanCompletionParams as ApiCompletionParams,
+            appSearch: retry.plan.appSearch,
+          };
+        }
       : undefined;
-  if (reasoningBudget === undefined) {
-    delete cleanCompletionParams.thinking_budget_tokens;
-    delete cleanCompletionParams.thinking_budget_message;
-  } else {
-    cleanCompletionParams.thinking_budget_tokens = reasoningBudget;
-    cleanCompletionParams.thinking_budget_message = REASONING_BUDGET_MESSAGE;
-  }
 
   // Create the empty AssistantTurn row in the store BEFORE the run
   // flips agentUiState.status to `preparing` so the active-vs-persisted
@@ -278,7 +348,13 @@ const prepareCompletion = async ({
     sessionId: chatSessionStore.activeSessionId!,
   };
 
-  return {cleanCompletionParams, messageInfo};
+  return {
+    cleanCompletionParams: request.cleanCompletionParams,
+    appSearch: request.plan.appSearch,
+    toolNames: request.plan.toolNames,
+    toolsRejectedFallback,
+    messageInfo,
+  };
 };
 
 // Per-run TTS streaming state. The runner emits content/reasoning
@@ -686,6 +762,7 @@ export const useChatSession = (
   const triggerCacheRef = useRef(createTriggerMarkerCache());
   const leaseRef = useRef<GenerationLease | null>(null);
   const stopsBeforeLease = useRef(0);
+  const remoteModelsWithoutToolsRef = useRef(new Set<string>());
 
   const addMessage = async (message: MessageType.Any) => {
     await chatSessionStore.addMessageToCurrentSession(message);
@@ -835,7 +912,13 @@ export const useChatSession = (
       model: modelStore.activeModel,
     });
 
-    const {cleanCompletionParams, messageInfo} = await prepareCompletion({
+    const {
+      cleanCompletionParams,
+      appSearch,
+      toolNames,
+      toolsRejectedFallback,
+      messageInfo,
+    } = await prepareCompletion({
       imageUris: imageUris || [],
       message,
       systemMessages,
@@ -846,14 +929,20 @@ export const useChatSession = (
       l10n,
       currentMessages,
       spoken: !!opts.spoken,
+      remoteModelsWithoutTools: remoteModelsWithoutToolsRef.current,
     });
 
     currentMessageInfo.current = messageInfo;
     opts.onTurnCreated?.(messageInfo.id);
 
-    // Allowed talent names for this Pal. The runner rejects any
-    // tool call whose function.name isn't in this list.
-    const palTalents = (pal?.pact?.talents ?? []).map(t => t.name);
+    // The Pal's talents, plus the web tools every chat gets. The runner
+    // rejects any tool call whose function.name isn't in this list.
+    const allowedTalents = [
+      ...new Set([
+        ...(pal?.pact?.talents ?? []).map(t => t.name),
+        ...toolNames.filter(name => CHAT_WEB_TOOLS.includes(name)),
+      ]),
+    ];
 
     const completionStartTime = Date.now();
     const timeToFirstTokenMs: {value: number | null} = {value: null};
@@ -909,11 +998,13 @@ export const useChatSession = (
       const events = runAgent({
         engine,
         initialParams: cleanCompletionParams as ApiCompletionParams,
-        allowedTalentNames: palTalents,
+        allowedTalentNames: allowedTalents,
         talentLookup: name => talentRegistry.get(name),
         triggerMarkers,
         messageId: messageInfo.id,
         signal: lease.signal,
+        appSearch,
+        toolsRejectedFallback,
       });
 
       // The chunk-cycle would otherwise run entirely via microtask

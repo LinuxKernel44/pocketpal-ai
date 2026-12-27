@@ -1770,4 +1770,45 @@ describe('SettingsScreen', () => {
       expect(searchProviderStore.setActiveProvider).not.toHaveBeenCalled();
     });
   });
+
+  describe('search provider settings', () => {
+    afterEach(() => {
+      runInAction(() => {
+        searchProviderStore.activeProviderId = 'brave';
+        searchProviderStore.searxngUrl = '';
+      });
+    });
+
+    const renderWith = (id: 'duckduckgo' | 'searxng' | 'brave') => {
+      runInAction(() => {
+        searchProviderStore.activeProviderId = id;
+      });
+      return render(<SettingsScreen />, {
+        withSafeArea: true,
+        withNavigation: true,
+      });
+    };
+
+    it('asks for no key for DuckDuckGo', () => {
+      const {queryByTestId, getByText} = renderWith('duckduckgo');
+
+      expect(queryByTestId('search-provider-key-button')).toBeNull();
+      expect(queryByTestId('searxng-url-input')).toBeNull();
+      expect(getByText('DuckDuckGo needs no key.')).toBeTruthy();
+    });
+
+    it('takes an address and an optional token for SearXNG', () => {
+      const {getByTestId} = renderWith('searxng');
+
+      fireEvent.changeText(
+        getByTestId('searxng-url-input'),
+        'https://searxng.example.org',
+      );
+
+      expect(searchProviderStore.setSearxngUrl).toHaveBeenCalledWith(
+        'https://searxng.example.org',
+      );
+      expect(getByTestId('search-provider-key-button')).toBeTruthy();
+    });
+  });
 });

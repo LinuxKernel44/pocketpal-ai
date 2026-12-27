@@ -27,9 +27,9 @@ describe('SearchProviderStore', () => {
   };
 
   describe('initial state', () => {
-    it('defaults to brave, result count 5, no consent', async () => {
+    it('defaults to duckduckgo, result count 5, no consent', async () => {
       const store = await newStore();
-      expect(store.activeProviderId).toBe('brave');
+      expect(store.activeProviderId).toBe('duckduckgo');
       expect(store.resultCount).toBe(5);
       expect(store.hasConsentedToSearch).toBe(false);
     });
@@ -57,6 +57,7 @@ describe('SearchProviderStore', () => {
         'activeProviderId',
         'resultCount',
         'hasConsentedToSearch',
+        'searxngUrl',
       ]);
       expect(config.properties).not.toContain('keys');
       expect(JSON.stringify(config.properties)).not.toMatch(/key/i);
@@ -146,7 +147,7 @@ describe('SearchProviderStore', () => {
       const store = await newStore();
       store.activeProviderId = 'parallel'; // gated; only reachable via stale storage
       store.normalizeHydratedPrefs();
-      expect(store.activeProviderId).toBe('brave');
+      expect(store.activeProviderId).toBe('duckduckgo');
     });
 
     it('clamps a persisted out-of-range result count', async () => {
@@ -192,6 +193,7 @@ describe('SearchProviderStore', () => {
   describe('isProviderConfigured', () => {
     it('is false with no key and true once the active provider has a key', async () => {
       const store = await newStore();
+      store.setActiveProvider('brave');
       expect(store.isProviderConfigured).toBe(false);
       await store.setKey('brave', 'k'); // the active provider
       expect(store.isProviderConfigured).toBe(true);
@@ -207,16 +209,28 @@ describe('SearchProviderStore', () => {
 
     it('keeps keyed providers requiring a key', () => {
       for (const {id, requiresKey} of SEARCH_PROVIDERS) {
-        if (id !== 'you') {
+        if (!['you', 'duckduckgo', 'searxng'].includes(id)) {
           expect(requiresKey).not.toBe(false);
         }
       }
+    });
+
+    it('needs an address, not a key, for SearXNG', async () => {
+      const store = await newStore();
+      store.setActiveProvider('searxng');
+      expect(store.isProviderConfigured).toBe(false);
+      store.setSearxngUrl('searxng.example.org');
+      expect(store.isProviderConfigured).toBe(false);
+      store.setSearxngUrl(' https://searxng.example.org ');
+      expect(store.searxngUrl).toBe('https://searxng.example.org');
+      expect(store.isProviderConfigured).toBe(true);
     });
   });
 
   describe('canSearch (consent + configured provider, load-bearing at execution)', () => {
     it('requires both consent and a key', async () => {
       const store = await newStore();
+      store.setActiveProvider('brave');
       expect(store.canSearch).toBe(false);
 
       await store.setKey('brave', 'k'); // the active provider

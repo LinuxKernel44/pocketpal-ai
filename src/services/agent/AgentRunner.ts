@@ -6,11 +6,13 @@ import type {
 import type {ChatMessage} from '../../utils/types';
 import type {AgentToolCall, AgentToolOutcome} from '../../utils/types';
 import {stopQuietly} from '../../utils/stopQuietly';
+import {withSearchResults} from '../search/chatSearch';
 
 import type {
   AgentEvent,
   AgentRunOptions,
   AgentRunResult,
+  AppSearch,
   TokenDelta,
 } from './AgentRunner.types';
 import type {TalentResult} from '../talents/types';
@@ -259,14 +261,15 @@ export async function* runAgent(
 ): AsyncGenerator<AgentEvent, void, void> {
   const {
     engine,
-    initialParams,
     allowedTalentNames,
     talentLookup,
     triggerMarkers,
     messageId,
     maxTurns = DEFAULT_MAX_TURNS,
     signal,
+    toolsRejectedFallback,
   } = options;
+  let {initialParams} = options;
 
   yield {type: 'run_started', messageId};
 
@@ -301,14 +304,53 @@ export async function* runAgent(
   let lastResult: CompletionResult | null = null as CompletionResult | null;
   const callIdSeed = Date.now();
 
+  // The app's own search is a step like any other in the chat, outside the
+  // model's turn budget.
+  let stepIndex = 0;
+  let stepOpen = false;
+  async function* searchFirst(
+    search: AppSearch,
+  ): AsyncGenerator<AgentEvent, void, void> {
+    if (!stepOpen) {
+      yield {type: 'step_started', turn: stepIndex, isFollowUp: false};
+    }
+    yield {type: 'step_finished', turn: stepIndex, toolCalls: [search.call]};
+    stepIndex += 1;
+    stepOpen = false;
+    yield {type: 'tool_call_started', call: search.call};
+    const running = executeOne(
+      search.call,
+      [search.call.function.name],
+      talentLookup,
+      toolSignal,
+    );
+    started.push(running);
+    const outcome = await running;
+    started.pop();
+    yield {type: 'tool_call_finished', outcome};
+    messages = withSearchResults(messages ?? [], [outcome], new Date());
+  }
+
+  let fallback = toolsRejectedFallback;
+
   try {
+    if (options.appSearch && !signal?.aborted) {
+      yield* searchFirst(options.appSearch);
+    }
     while (turn < maxTurns || forceFinal) {
       const isForcedFinal = forceFinal;
 
-      yield {type: 'step_started', turn, isFollowUp: turn > 0};
+      if (!stepOpen) {
+        yield {
+          type: 'step_started',
+          turn: stepIndex,
+          isFollowUp: stepIndex > 0,
+        };
+      }
+      stepOpen = false;
 
       if (signal?.aborted) {
-        yield {type: 'step_finished', turn, toolCalls: undefined};
+        yield {type: 'step_finished', turn: stepIndex, toolCalls: undefined};
         break;
       }
 
@@ -397,11 +439,13 @@ export async function* runAgent(
       // Drain the queue until the engine completes. The queue closes
       // when `completionPromise` resolves (success or failure both
       // call `queue.finish()`); the promise itself never rejects.
+      let streamed = false;
       while (true) {
         const next = await queue.next();
         if (next.done) {
           break;
         }
+        streamed = true;
         yield next.value;
       }
 
@@ -409,6 +453,26 @@ export async function* runAgent(
       // point; the .catch above swallows rejection into engineError).
       await completionPromise;
       unsettledCompletion = null;
+
+      if (
+        engineError &&
+        fallback &&
+        turn === 0 &&
+        !streamed &&
+        !signal?.aborted &&
+        /tool|jinja/i.test((engineError as Error).message)
+      ) {
+        const retry = fallback();
+        fallback = undefined;
+        initialParams = retry.initialParams;
+        messages = initialParams.messages;
+        // The refused turn left an empty step open; what follows fills it.
+        stepOpen = true;
+        if (retry.appSearch) {
+          yield* searchFirst(retry.appSearch);
+        }
+        continue;
+      }
 
       if (engineError) {
         yield {type: 'run_failed', error: engineError};
@@ -445,7 +509,7 @@ export async function* runAgent(
             }))
           : callsWithoutMetrics;
 
-      yield {type: 'step_finished', turn, toolCalls: calls};
+      yield {type: 'step_finished', turn: stepIndex, toolCalls: calls};
 
       if (isForcedFinal) {
         break;
@@ -533,6 +597,7 @@ export async function* runAgent(
         finishedResult.reasoning_content,
       );
       turn += 1;
+      stepIndex += 1;
 
       if (turn >= maxTurns) {
         // Cap reached mid tool-request: run one closing no-tools completion so

@@ -4,6 +4,7 @@ import {StyleSheet, View} from 'react-native';
 import {observer} from 'mobx-react';
 import {runInAction} from 'mobx';
 
+import {supportsToolCalls} from '../../services/search/chatSearch';
 import {
   Bubble,
   ChatView,
@@ -207,17 +208,7 @@ export const ChatScreen: React.FC = observer(() => {
     if (!model || !modelId) {
       return;
     }
-    // Tool support surfaces in four independent places in llama.rn's
-    // jinja metadata: defaultCaps.tools/toolCalls (model declares it
-    // inline in the default template — Ministral, Llama 3.x, etc.) or
-    // toolUse/toolUseCaps (separate tool-use template — Qwen3, etc.).
-    // Any one is sufficient; only warn when all four are absent.
-    const jinja = model.chatTemplates?.jinja;
-    const hasToolSupport =
-      !!jinja?.defaultCaps?.tools ||
-      !!jinja?.defaultCaps?.toolCalls ||
-      !!jinja?.toolUse ||
-      !!jinja?.toolUseCaps;
+    const hasToolSupport = supportsToolCalls(model.chatTemplates?.jinja);
     if (hasToolSupport) {
       return;
     }

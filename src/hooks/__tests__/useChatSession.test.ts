@@ -23,6 +23,7 @@ import {
   serverStore,
   ttsStore,
   uiStore,
+  searchProviderStore,
 } from '../../store';
 
 import {l10n} from '../../locales';
@@ -1439,6 +1440,88 @@ describe('useChatSession', () => {
 
       expect(ttsStore.onAssistantMessageStart).not.toHaveBeenCalled();
       expect(ttsStore.onAssistantMessageChunk).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('web search in a chat with no pal', () => {
+    afterEach(() => {
+      engineStore.setConsent(false);
+      searchProviderStore.setConsent(false);
+      searchProviderStore.setActiveProvider('brave');
+    });
+
+    // The engines read the store's own module, not the mocked barrel.
+    const engineStore =
+      require('../../store/SearchProviderStore').searchProviderStore;
+
+    const enableSearch = () => {
+      for (const store of [searchProviderStore, engineStore]) {
+        store.setActiveProvider('duckduckgo');
+        store.setConsent(true);
+      }
+    };
+
+    const sendAndCapture = async (modelCallsTools: boolean) => {
+      const captured: any = {};
+      (modelStore.context as any).model = {
+        chatTemplates: {
+          jinja: {defaultCaps: {tools: modelCallsTools}},
+        },
+      };
+      modelStore.context!.completion = jest.fn().mockImplementation(params => {
+        captured.params = params;
+        return Promise.resolve({text: '', content: '', timings: {}});
+      });
+      const {result} = renderHook(() =>
+        useChatSession({current: null}, textMessage.author, mockAssistant),
+      );
+      await act(async () => {
+        await result.current.handleSendPress({
+          ...textMessage,
+          text: 'latest llama.cpp release',
+        });
+      });
+      return captured.params;
+    };
+
+    const toolNames = (params: any) =>
+      (params.tools ?? []).map((tool: any) => tool.function.name);
+
+    it('offers no tool before search is enabled', async () => {
+      const params = await sendAndCapture(true);
+
+      expect(toolNames(params)).toEqual([]);
+    });
+
+    it('offers the web tools to a model that can call them', async () => {
+      enableSearch();
+
+      const params = await sendAndCapture(true);
+
+      expect(toolNames(params)).toContain('web_search');
+      expect(params.messages[0].content).toContain('web_search');
+    });
+
+    it('searches itself for a model that cannot', async () => {
+      enableSearch();
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: {get: () => null},
+        text: () =>
+          Promise.resolve(
+            '<a rel="nofollow" class="result__a" href="https://example.org/r">Release notes</a>',
+          ),
+      } as unknown as Response);
+
+      const params = await sendAndCapture(false);
+
+      expect(toolNames(params)).toEqual([]);
+      const question = params.messages[params.messages.length - 1];
+      expect(question.role).toBe('user');
+      expect(question.content).toContain('latest llama.cpp release');
+      expect(question.content).toContain('https://example.org/r');
+      expect(chatSessionStore.appendToolOutcome).toHaveBeenCalled();
     });
   });
 });

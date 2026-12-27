@@ -7,6 +7,7 @@ class MockSearchProviderStore {
   activeProviderId: SearchProviderId = 'brave';
   resultCount = 5;
   hasConsentedToSearch = false;
+  searxngUrl = '';
 
   private keys: Partial<Record<SearchProviderId, string>> = {};
 
@@ -15,6 +16,7 @@ class MockSearchProviderStore {
   setConsent: jest.Mock;
   setKey: jest.Mock;
   clearKey: jest.Mock;
+  setSearxngUrl: jest.Mock;
 
   constructor() {
     makeAutoObservable(this, {
@@ -23,10 +25,14 @@ class MockSearchProviderStore {
       setConsent: false,
       setKey: false,
       clearKey: false,
+      setSearxngUrl: false,
     });
 
     this.setActiveProvider = jest.fn((id: SearchProviderId) => {
       this.activeProviderId = id;
+    });
+    this.setSearxngUrl = jest.fn((url: string) => {
+      this.searxngUrl = url;
     });
     this.setResultCount = jest.fn((count: number) => {
       this.resultCount = count;
@@ -61,6 +67,9 @@ class MockSearchProviderStore {
   }
 
   get isProviderConfigured(): boolean {
+    if (this.activeProviderId === 'searxng') {
+      return this.searxngUrl !== '';
+    }
     return (
       this.isKeyOptional(this.activeProviderId) ||
       this.hasKey(this.activeProviderId)

@@ -6,6 +6,8 @@ import {ExaProvider} from './providers/exa';
 import {FirecrawlProvider} from './providers/firecrawl';
 import {ParallelProvider} from './providers/parallel';
 import {YouProvider} from './providers/you';
+import {DuckDuckGoProvider} from './providers/duckduckgo';
+import {SearxngProvider} from './providers/searxng';
 
 export type {
   SearchProvider,
@@ -27,8 +29,13 @@ export {
 export const createSearchProvider = (
   id: SearchProviderId,
   getKey: () => string,
+  getUrl: () => string = () => '',
 ): SearchProvider => {
   switch (id) {
+    case 'duckduckgo':
+      return new DuckDuckGoProvider();
+    case 'searxng':
+      return new SearxngProvider(getKey, getUrl);
     case 'tavily':
       return new TavilyProvider(getKey);
     case 'brave':

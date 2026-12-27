@@ -112,4 +112,17 @@ export interface AgentRunOptions {
   messageId: string;
   maxTurns?: number;
   signal?: AbortSignal;
+  /** A search run before the model's first turn, for one that cannot call
+   * tools. Its results travel with the question. */
+  appSearch?: AppSearch;
+  /** Used when the first turn is refused because of its tools: the same
+   * request without them, with the app searching instead. */
+  toolsRejectedFallback?: () => {
+    initialParams: ApiCompletionParams;
+    appSearch?: AppSearch;
+  };
+}
+
+export interface AppSearch {
+  call: AgentToolCall;
 }

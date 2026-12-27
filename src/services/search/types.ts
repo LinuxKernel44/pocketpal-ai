@@ -1,6 +1,8 @@
 /** Provider-agnostic search types — no provider-specific field crosses this boundary. */
 
 export type SearchProviderId =
+  | 'duckduckgo'
+  | 'searxng'
   | 'tavily'
   | 'brave'
   | 'exa'

@@ -1,3 +1,4 @@
+import {isAppSearchCall} from '../services/search/chatSearch';
 import {applyTemplate, Templates} from 'chat-formatter';
 import {JinjaFormattedChatResult, LlamaContext} from 'llama.rn';
 import {CompletionParams} from './completionTypes';
@@ -155,6 +156,11 @@ function toWireToolCall(
  * unmatched call so the invariant holds on reload.
  */
 function stepToApiMessages(step: AgentStep): ChatMessage[] {
+  // A search the app ran for a model that cannot call tools: replaying it as a
+  // tool call would break that model's template.
+  if (step.toolCalls?.length && step.toolCalls.every(isAppSearchCall)) {
+    return [];
+  }
   const assistantMsg: ChatMessage = {
     role: 'assistant',
     content: step.content ?? '',

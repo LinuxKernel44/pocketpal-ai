@@ -1468,51 +1468,94 @@ export const SettingsScreen: React.FC = observer(() => {
                   </View>
                 </View>
 
+                {activeSearchProviderId === 'searxng' && (
+                  <>
+                    <Divider style={styles.divider} />
+                    <View style={styles.textContainer}>
+                      <Text variant="titleMedium" style={styles.textLabel}>
+                        {l10n.settings.internetSearch.searxngUrlLabel}
+                      </Text>
+                      <TextInput
+                        testID="searxng-url-input"
+                        accessibilityLabel={
+                          l10n.settings.internetSearch.searxngUrlLabel
+                        }
+                        placeholder="https://searxng.example.org"
+                        defaultValue={searchProviderStore.searxngUrl}
+                        onChangeText={value =>
+                          searchProviderStore.setSearxngUrl(value)
+                        }
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="url"
+                      />
+                      <Text variant="labelSmall" style={styles.textDescription}>
+                        {l10n.settings.internetSearch.searxngUrlDescription}
+                      </Text>
+                    </View>
+                  </>
+                )}
+
                 {/* Per-provider BYOK key entry */}
                 <Divider style={styles.divider} />
-                <View style={styles.switchContainer}>
-                  <View style={styles.textContainer}>
-                    <Text variant="titleMedium" style={styles.textLabel}>
-                      {l10n.settings.internetSearch.keyLabel}
-                    </Text>
-                    <Text variant="labelSmall" style={styles.textDescription}>
-                      {searchProviderStore.hasKey(activeSearchProviderId)
-                        ? t(l10n.settings.internetSearch.keyIsSet, {
-                            provider:
-                              activeSearchProvider?.label ??
-                              activeSearchProviderId,
-                          })
-                        : searchProviderStore.isKeyOptional(
-                              activeSearchProviderId,
-                            )
-                          ? t(l10n.settings.internetSearch.keyOptional, {
+                {searchProviderStore.providers.find(
+                  p => p.id === activeSearchProviderId,
+                )?.keyless ? (
+                  <Text variant="labelSmall" style={styles.textDescription}>
+                    {t(l10n.settings.internetSearch.keyless, {
+                      provider:
+                        activeSearchProvider?.label ?? activeSearchProviderId,
+                    })}
+                  </Text>
+                ) : (
+                  <View style={styles.switchContainer}>
+                    <View style={styles.textContainer}>
+                      <Text variant="titleMedium" style={styles.textLabel}>
+                        {l10n.settings.internetSearch.keyLabel}
+                      </Text>
+                      <Text variant="labelSmall" style={styles.textDescription}>
+                        {searchProviderStore.hasKey(activeSearchProviderId)
+                          ? t(l10n.settings.internetSearch.keyIsSet, {
                               provider:
                                 activeSearchProvider?.label ??
                                 activeSearchProviderId,
                             })
-                          : t(l10n.settings.internetSearch.keyNotSet, {
-                              provider:
-                                activeSearchProvider?.label ??
-                                activeSearchProviderId,
-                            })}
-                    </Text>
-                    {!searchHasConsent && (
-                      <Text variant="labelSmall" style={styles.textDescription}>
-                        {l10n.settings.internetSearch.consentRequired}
+                          : activeSearchProviderId === 'searxng'
+                            ? l10n.settings.internetSearch.searxngKeyHint
+                            : searchProviderStore.isKeyOptional(
+                                  activeSearchProviderId,
+                                )
+                              ? t(l10n.settings.internetSearch.keyOptional, {
+                                  provider:
+                                    activeSearchProvider?.label ??
+                                    activeSearchProviderId,
+                                })
+                              : t(l10n.settings.internetSearch.keyNotSet, {
+                                  provider:
+                                    activeSearchProvider?.label ??
+                                    activeSearchProviderId,
+                                })}
                       </Text>
-                    )}
+                      {!searchHasConsent && (
+                        <Text
+                          variant="labelSmall"
+                          style={styles.textDescription}>
+                          {l10n.settings.internetSearch.consentRequired}
+                        </Text>
+                      )}
+                    </View>
+                    <Button
+                      testID="search-provider-key-button"
+                      mode="outlined"
+                      disabled={!searchHasConsent}
+                      onPress={() => setShowSearchKeySheet(true)}
+                      style={styles.menuButton}>
+                      {searchProviderStore.hasKey(activeSearchProviderId)
+                        ? l10n.settings.internetSearch.updateKeyButton
+                        : l10n.settings.internetSearch.setKeyButton}
+                    </Button>
                   </View>
-                  <Button
-                    testID="search-provider-key-button"
-                    mode="outlined"
-                    disabled={!searchHasConsent}
-                    onPress={() => setShowSearchKeySheet(true)}
-                    style={styles.menuButton}>
-                    {searchProviderStore.hasKey(activeSearchProviderId)
-                      ? l10n.settings.internetSearch.updateKeyButton
-                      : l10n.settings.internetSearch.setKeyButton}
-                  </Button>
-                </View>
+                )}
 
                 {/* Result-count control */}
                 <Divider style={styles.divider} />

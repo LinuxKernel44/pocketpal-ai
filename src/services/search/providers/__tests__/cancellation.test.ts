@@ -8,9 +8,16 @@ type NetworkCall = (signal?: AbortSignal) => Promise<unknown>;
 const opts = {maxResults: 3};
 const key = () => 'key';
 const pageUrl = 'https://example.com';
+// An empty answer every provider recognizes, the DuckDuckGo page included.
+const EMPTY_ANSWER =
+  '{"type":"search","results":[],"success":true,"data":{},"page":"no-results"}';
 
 const providers = SEARCH_PROVIDERS.map(
-  ({id, label}) => [label, createSearchProvider(id, key)] as const,
+  ({id, label}) =>
+    [
+      label,
+      createSearchProvider(id, key, () => 'https://searx.example.org'),
+    ] as const,
 );
 
 const searches: Array<[string, NetworkCall]> = providers.map(
@@ -59,7 +66,7 @@ describe('search network calls honour the caller signal', () => {
 
   it.each(calls)('%s resolves as before without a signal', async (_l, run) => {
     global.fetch = abortableFetch({
-      body: '{"type":"search","results":[],"success":true,"data":{}}',
+      body: EMPTY_ANSWER,
     });
 
     await expect(run()).resolves.toBeDefined();
@@ -83,13 +90,14 @@ describe('search network calls on a 429', () => {
     jest.useRealTimers();
   });
 
-  it.each(searches)('%s retries once', async (_label, run) => {
+  // DuckDuckGo's page answers a flood with a challenge, not a 429.
+  const retried = searches.filter(([label]) => !label.startsWith('DuckDuckGo'));
+
+  it.each(retried)('%s retries once', async (_label, run) => {
     global.fetch = jest
       .fn()
       .mockResolvedValueOnce(rateLimited)
-      .mockResolvedValueOnce(
-        okResponse('{"type":"search","results":[],"success":true,"data":{}}'),
-      );
+      .mockResolvedValueOnce(okResponse(EMPTY_ANSWER));
 
     const result = run();
     await jest.advanceTimersByTimeAsync(1000);
